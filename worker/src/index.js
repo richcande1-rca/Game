@@ -1,6 +1,31 @@
 // src/index.js
 // Gothic Chronicle Worker – clean routing version (FINAL w/ versioned cache bust)
 
+const WORKER_BUILD = "1.0.1";
+const PROMPT_VERSION = "43";
+const ROOMS = new Set(["gate","wallpath","servicedoor","kitchen","courtyard","foyer","library","sealedpassage","chapel","gallery","upperlanding","masterbed","nursery","crypt","cellar"]);
+const SCENE_NAMES = { gate: "rusted iron entrance gate", wallpath: "outer stone wall path", servicedoor: "locked wooden service door", sealedpassage: "secret stone passage", upperlanding: "upper staircase landing", masterbed: "master bedroom" };
+
+function canonicalScene(url) {
+  const room = (url.searchParams.get("room") || "").trim();
+  if (!ROOMS.has(room)) return null;
+  const input = parseState(url.searchParams.get("state") || "").flags;
+  const flags = [];
+  if (input.has("candle_lit")) flags.push("candle_lit");
+  if (room === "courtyard" && input.has("courtyard_ghost_seen")) flags.push("courtyard_ghost_seen");
+  if (room === "kitchen" && input.has("butcher_seen")) flags.push("butcher_seen");
+  return { room, state: "f:" + flags.sort().join(",") + "|m:", seedParam: room, v: PROMPT_VERSION };
+}
+
+async function canonicalImageUrl(origin, scene, debug = false) {
+  const { room, state, seedParam, v } = scene;
+  const id = "img_" + await sha256Hex(JSON.stringify({ room, state, seed: seedParam, v, w: 768, h: 768 }));
+  const out = new URL("/api/image/" + id + ".jpg", origin);
+  out.search = new URLSearchParams({ room, state, seed: seedParam, v }).toString();
+  if (debug) out.searchParams.set("debug", "1");
+  return out;
+}
+
 const ALLOWED_ORIGINS = new Set([
   'https://richcande1-rca.github.io',
 ]);
@@ -91,7 +116,7 @@ export default {
     // =====================
     if (method === 'GET' && url.pathname === '/health') {
       return withCors(
-        json({ ok: true, service: 'gothic-chronicle-images', ts: Date.now() }),
+        json({ ok: true, service: 'gothic-chronicle-images', build: WORKER_BUILD, promptVersion: PROMPT_VERSION, generationEnabled: env.ENABLE_LIVE_IMAGES === 'true', ts: Date.now() }),
         origin
       );
     }
@@ -101,61 +126,14 @@ export default {
     // GET /image?room=&state=&seed=&v=&t=
     // =====================
     if (method === 'GET' && url.pathname === '/image') {
-      const room = (url.searchParams.get('room') || '').trim();
-      const state = (url.searchParams.get('state') || '').trim();
-      const seedParam = (url.searchParams.get('seed') || room).trim();
-      const v = (url.searchParams.get('v') || '1').trim(); // prompt/cache version
-
-      if (!room) {
-        return withCors(json({ ok: false, error: 'Missing ?room=' }, 400), origin);
-      }
-
-      // IMPORTANT: include seed + v in payload so imageId changes when prompts change
-      const payload = { room, state, seed: seedParam, v, w: 768, h: 768 };
-      const imageId = 'img_' + await sha256Hex(JSON.stringify(payload));
-
-      const redirectUrl =
-        `${url.origin}/api/image/${imageId}.jpg` +
-        `?room=${encodeURIComponent(room)}` +
-        `&state=${encodeURIComponent(state)}` +
-        `&seed=${encodeURIComponent(seedParam)}` +
-        `&v=${encodeURIComponent(v)}` +
-        (url.searchParams.get('debug') === '1' ? `&debug=1` : '');
-
-      return withCors(
-        new Response(null, { status: 302, headers: { Location: redirectUrl } }),
-        origin
-      );
+      const scene = canonicalScene(url);
+      if (!scene) return withCors(json({ ok: false, error: "Unknown room" }, 400), origin);
+      const target = await canonicalImageUrl(url.origin, scene, url.searchParams.get("debug") === "1");
+      return withCors(new Response(null, { status: 302, headers: { Location: target.toString(), "Cache-Control": "no-store" } }), origin);
     }
 
-    // =====================
-    // API GENERATE (JSON helper)
-    // =====================
-    if (method === 'POST' && url.pathname === '/api/generate') {
-      let body;
-      try {
-        body = await request.json();
-      } catch {
-        return withCors(json({ ok: false, error: 'Invalid JSON' }, 400), origin);
-      }
-
-      if (!body?.prompt) {
-        return withCors(json({ ok: false, error: 'Missing prompt' }, 400), origin);
-      }
-
-      const payload = {
-        prompt: body.prompt,
-        seed: body.seed ?? 0,
-        w: body.w ?? 768,
-        h: body.h ?? 768
-      };
-
-      const imageId = 'img_' + await sha256Hex(JSON.stringify(payload));
-
-      return withCors(
-        json({ ok: true, imageId, url: `${url.origin}/api/image/${imageId}.jpg` }),
-        origin
-      );
+    if (method === "POST" && url.pathname === "/api/generate") {
+      return withCors(json({ ok: false, error: "Use GET /image with a valid room" }, 410), origin);
     }
 
     // =====================
@@ -163,18 +141,20 @@ export default {
     // =====================
     if (method === 'GET' && url.pathname.startsWith('/api/image/')) {
       try {
-        const room = (url.searchParams.get('room') || 'gothic estate').trim();
-        const state = (url.searchParams.get('state') || '').trim();
-        const seedParam = (url.searchParams.get('seed') || room).trim();
-        const v = (url.searchParams.get('v') || '1').trim(); // keep in URL for cache identity
-
-        // Cache key = full request URL (includes room/state/seed/v + /api/image/<id>.jpg)
-        const cacheKey = new Request(url.toString(), { method: 'GET' });
+        const scene = canonicalScene(url);
+        if (!scene) return withCors(json({ ok: false, error: "Unknown room" }, 400), origin);
+        const { room, state, seedParam, v } = scene;
+        const debug = url.searchParams.get("debug") === "1";
+        const canonical = await canonicalImageUrl(url.origin, scene, debug);
+        if (url.toString() !== canonical.toString()) {
+          return withCors(new Response(null, { status: 302, headers: { Location: canonical.toString(), "Cache-Control": "no-store" } }), origin);
+        }
+        const cacheKey = new Request(canonical.toString(), { method: "GET" });
         const cache = caches.default;
-
-        // 1) Try cache first
-        const cached = await cache.match(cacheKey);
-        if (cached) return withCors(cached, origin);
+        if (!debug) {
+          const cached = await cache.match(cacheKey);
+          if (cached) return withCors(cached, origin);
+        }
 
         const st = parseState(state);
 
@@ -184,7 +164,7 @@ export default {
         // ===== PROMPT BUILD =====
         const sceneLine = isCourtyard
           ? 'Scene: a moonlit gothic stone courtyard with a central cracked stone fountain clearly visible at center frame.'
-          : `Scene: ${room}.`;
+          : `Scene: ${SCENE_NAMES[room] || room}.`;
 
         let prompt =
           'Ultra realistic cinematic gothic horror. ' +
@@ -258,47 +238,40 @@ export default {
         } else if (roomKey.includes('kitchen') && st.flags.has('butcher_seen')) {
           // new deterministic camera for the butcher moment
           seedKey = `${room}::${seedParam}::butcher`;
-        } else if (!isCourtyard) {
-          seedKey = `${room}::${state}::${seedParam}`;
         }
 
         const seed = await seedFromText(seedKey);
 
         // Debug mode
-        if (url.searchParams.get('debug') === '1') {
+        if (debug) {
           return withCors(
             json({ ok: true, room, state, seedParam, v, isCourtyard, seedKey, seed, prompt }),
             origin
           );
         }
 
-        // 3) Generate
-        const result = await env.AI.run('@cf/leonardo/phoenix-1.0', {
-          prompt,
-          seed
-        });
+        // Safe default: no inference until explicitly enabled.
+        // A global, persistent quota is not implemented by this patch.
+        if (env.ENABLE_LIVE_IMAGES !== "true") {
+          return withCors(json({ ok: false, error: "Live image generation disabled" }, 503), origin);
+        }
+        if (!env.AI) return withCors(json({ ok: false, error: "AI binding unavailable" }, 503), origin);
 
-        const imageData = result?.image || result;
-
-        const response = new Response(imageData, {
+        const result = await env.AI.run("@cf/leonardo/phoenix-1.0", { prompt, seed });
+        const data = result?.image || result;
+        const response = new Response(data, {
           status: 200,
-          headers: {
-            'Content-Type': 'image/jpeg',
-            'Cache-Control': 'public, max-age=31536000, immutable',
-          }
+          headers: { "Content-Type": "image/jpeg", "Cache-Control": "public, max-age=31536000, immutable" }
         });
-
-        // 4) Store in edge cache (async)
-        ctx.waitUntil(cache.put(cacheKey, response.clone()));
-
+        ctx.waitUntil(cache.put(cacheKey, response.clone()).catch(err => console.warn("Scene cache write failed", err)));
         return withCors(response, origin);
       } catch (err) {
+        console.error('Image generation failed', err);
         return withCors(
           json({
             ok: false,
             error: 'Image generation failed',
-            detail: String(err?.message || err),
-            hasAI: !!env.AI
+            detail: 'See Worker logs'
           }, 500),
           origin
         );
