@@ -1,59 +1,18 @@
-// Gothic Chronicle: persistent, canonical scene artwork.
-const BUILD = "1.1.0";
-const ART_VERSION = "1";
-const DAILY_LIMIT = 2;
-const MODEL = "@cf/leonardo/phoenix-1.0";
+// Gothic Chronicle persistent Schnell Worker. SQLite Durable Object; no R2.
+// One global object owns artwork and generation reservations.
+const MODEL = "@cf/black-forest-labs/flux-1-schnell";
+const STEPS = 4;
+const VERSION = "schnell-art-1";
+const DAILY_LIMIT = 24;
+const MAX_IMAGE_BYTES = 1800000;
 const ROOMS = new Set(["gate","wallpath","servicedoor","kitchen","courtyard","foyer","library","sealedpassage","chapel","gallery","upperlanding","masterbed","nursery","crypt","cellar"]);
-const ROOM_DESCRIPTIONS = {
-  gate: "rusted iron entrance gate of an ancient estate",
-  wallpath: "outer stone wall path",
-  servicedoor: "old wooden service door",
-  sealedpassage: "secret stone passage",
-  upperlanding: "upper staircase landing",
-  masterbed: "master bedroom"
-};
-const ALLOWED_ORIGIN = "https://richcande1-rca.github.io";
-
-function withCors(response, origin) {
-  const headers = new Headers(response.headers);
-  if (origin === ALLOWED_ORIGIN) headers.set("Access-Control-Allow-Origin", origin);
-  headers.set("Access-Control-Allow-Methods", "GET, OPTIONS");
-  headers.set("Vary", "Origin");
-  return new Response(response.body, {status:response.status, headers});
+function scene(room,state="") {
+  if(!ROOMS.has(room))return null;
+  const flags=new Set(state.split("|").filter(p=>p.startsWith("f:")).flatMap(p=>p.slice(2).split(",")).map(s=>s.trim()));
+  const selected=[room==="courtyard"&&flags.has("courtyard_ghost_seen")&&"courtyard_ghost_seen",room==="kitchen"&&flags.has("butcher_seen")&&"butcher_seen"].filter(Boolean).sort();
+  return {room,flags:selected,state:"f:"+selected.join(",")+"|m:"};
 }
-function json(data, status=200) {
-  return new Response(JSON.stringify(data), {status, headers:{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store"}});
-}
-function failure(error, status=503) { return json({ok:false,error},status); }
-function scene(room, state="") {
-  if (!ROOMS.has(room)) return null;
-  const flags = new Set(state.split("|").filter(p=>p.startsWith("f:")).flatMap(p=>p.slice(2).split(",")).map(s=>s.trim()));
-  const candle = flags.has("candle_lit");
-  const character = room === "courtyard" && flags.has("courtyard_ghost_seen") ? "ghost" :
-    room === "kitchen" && flags.has("butcher_seen") ? "butcher" : "empty";
-  const variant = (candle ? "lit" : "dark") + "-" + character;
-  const visualFlags = [candle && "candle_lit", character==="ghost" && "courtyard_ghost_seen", character==="butcher" && "butcher_seen"].filter(Boolean).sort();
-  return {room,variant,flags:visualFlags,key:"art/v"+ART_VERSION+"/"+room+"/"+variant};
-}
-function sceneFromPath(path) {
-  const m = /^\/scene\/v1\/([a-z]+)\/(dark|lit)-(empty|ghost|butcher)$/.exec(path);
-  if (!m) return null;
-  const [,room,lighting,character] = m;
-  const s = scene(room,"f:"+[lighting==="lit"&&"candle_lit",character==="ghost"&&"courtyard_ghost_seen",character==="butcher"&&"butcher_seen"].filter(Boolean).join(","));
-  return s && s.variant===lighting+"-"+character ? s : null;
-}
-function scenePath(s) { return "/scene/v"+ART_VERSION+"/"+s.room+"/"+s.variant; }
-
-async function sha256Hex(text) {
-  const digest = await crypto.subtle.digest("SHA-256",new TextEncoder().encode(text));
-  return [...new Uint8Array(digest)].map(b=>b.toString(16).padStart(2,"0")).join("");
-}
-async function legacyUrl(origin,s) {
-  const room=s.room,state="f:"+s.flags.join(",")+"|m:",seed=room,v="42";
-  const hash=await sha256Hex(JSON.stringify({room,state,seed,v,w:768,h:768}));
-  return origin+"/api/image/img_"+hash+".jpg?room="+encodeURIComponent(room)+"&state="+encodeURIComponent(state)+"&seed="+encodeURIComponent(seed)+"&v="+v;
-}
-function buildPrompt(s) {
+function buildPrompt(s){
   const room=s.room,st={flags:new Set(s.flags)};
         const roomKey = room.toLowerCase();
         const isCourtyard = roomKey.includes('courtyard');
@@ -61,7 +20,7 @@ function buildPrompt(s) {
         // ===== PROMPT BUILD =====
         const sceneLine = isCourtyard
           ? 'Scene: a moonlit gothic stone courtyard with a central cracked stone fountain clearly visible at center frame.'
-          : `Scene: ${ROOM_DESCRIPTIONS[room] || room}.`;
+          : `Scene: ${room}.`;
 
         let prompt =
           'Ultra realistic cinematic gothic horror. ' +
@@ -127,109 +86,180 @@ function buildPrompt(s) {
 
   return prompt;
 }
-// Conditional creation is atomic in R2. A failed/abandoned attempt still consumes
-// a slot, so failures cannot bypass the budget. Never delete today's reservations.
-async function claim(bucket,key,value) {
-  return Boolean(await bucket.put(key,value,{onlyIf:new Headers({"If-None-Match":"*"})}));
+function canonical(url,s) {
+  return url.origin+"/schnell/"+VERSION+"/"+s.room+"?state="+encodeURIComponent(s.state);
 }
-async function reserve(bucket,s,day) {
-  // One generation attempt per scene/day; also prevents concurrent duplicates.
-  if (!await claim(bucket,"quota/"+day+"/scene/"+s.room+"/"+s.variant,"reserved")) return "already-attempted";
-  for(let i=0;i<DAILY_LIMIT;i++){
-    if(await claim(bucket,"quota/"+day+"/slot/"+i,s.key)) return "reserved";
+async function decodeImage(result){
+  let value=result?.image ?? result?.result?.image ?? result;
+  if(value instanceof Response){
+    if(!value.ok)throw Error("AI returned HTTP "+value.status);
+    if((value.headers.get("Content-Type")||"").includes("json"))return decodeImage(await value.json());
+    value=await value.arrayBuffer();
   }
-  return "daily-limit";
+  let bytes;
+  if(typeof value==="string"&&value){
+    const encoded=value.replace(/^data:image\/[a-z0-9.+-]+;base64,/i,"").replace(/\s/g,"");
+    bytes=Uint8Array.from(atob(encoded),ch=>ch.charCodeAt(0));
+  }else if(value instanceof ArrayBuffer){
+    bytes=new Uint8Array(value);
+  }else if(ArrayBuffer.isView(value)){
+    bytes=new Uint8Array(value.buffer,value.byteOffset,value.byteLength);
+  }else if(value instanceof ReadableStream){
+    bytes=new Uint8Array(await new Response(value).arrayBuffer());
+  }else{
+    throw Error("AI response did not contain image data");
+  }
+  let type;
+  if(bytes.length>=4&&bytes[0]===255&&bytes[1]===216&&bytes[2]===255)type="image/jpeg";
+  else if(bytes.length>=8&&[137,80,78,71,13,10,26,10].every((b,i)=>bytes[i]===b))type="image/png";
+  else if(bytes.length>=12&&[82,73,70,70].every((b,i)=>bytes[i]===b)&&[87,69,66,80].every((b,i)=>bytes[8+i]===b))type="image/webp";
+  else throw Error("AI returned unrecognized image bytes");
+  return {bytes,type};
 }
-function imageType(bytes) {
-  const a=new Uint8Array(bytes);
-  if(a.length>=4&&a[0]===255&&a[1]===216&&a[2]===255) return "image/jpeg";
-  if(a.length>=8&&a[0]===137&&a[1]===80&&a[2]===78&&a[3]===71&&a[4]===13&&a[5]===10&&a[6]===26&&a[7]===10) return "image/png";
-  if(a.length>=12&&a[0]===82&&a[1]===73&&a[2]===70&&a[3]===70&&a[8]===87&&a[9]===69&&a[10]===66&&a[11]===80) return "image/webp";
-  return null;
+function diagnostic(err,stage){
+  // Do not expose credentials, request payloads or arbitrary upstream messages.
+  const message=String(err?.message||err||"");
+  const code=message.match(/\b(?:AiError|AIError|InferenceError):?\s*([0-9]{4,5})\b/i)?.[1] ??
+    (/^\d{3,5}$/.test(String(err?.code??""))?String(err.code):null);
+  let reason="See Worker log for full exception";
+  if(stage==="inference"){
+    if(/quota|neurons|rate.limit|too many requests|daily limit|\b429\b/i.test(message))reason="AI quota or rate limit";
+    else if(/model.*(?:not found|unavailable|deprecated|unsupported)|unknown model/i.test(message))reason="Model unavailable";
+    else if(/unauthori[sz]ed|forbidden|permission|\b401\b|\b403\b/i.test(message))reason="AI authorization or permission error";
+    else if(/timeout|timed out|overload/i.test(message))reason="AI timeout or overload";
+    else if(/invalid|schema|parameter|validation/i.test(message))reason="AI input validation error";
+    else reason="Workers AI inference threw an exception";
+  }else if(stage==="decode"){
+    reason=/unrecognized image bytes/.test(message)?"Unrecognized image format":/did not contain image/.test(message)?"Missing image data":"Image decoding failed";
+  }
+  return {error:"Schnell image generation failed",build:VERSION,stage,reason,...(code?{code}:{})};
 }
-function imageResponse(object,source) {
-  return new Response(object.body,{headers:{
-    "Content-Type":object.httpMetadata?.contentType || "image/jpeg",
-    "Cache-Control":"public, max-age=31536000, immutable",
-    "X-Gothic-Art-Source":source,
-    "X-Content-Type-Options":"nosniff"
-  }});
+function cors(res,request){
+  const headers=new Headers(res.headers);
+  if(request.headers.get("Origin")==="https://richcande1-rca.github.io")headers.set("Access-Control-Allow-Origin","https://richcande1-rca.github.io");
+  headers.set("Access-Control-Allow-Methods","GET, OPTIONS");
+  headers.set("Access-Control-Expose-Headers","Server-Timing, X-Gothic-Cache, X-Gothic-Model");
+  headers.set("Vary","Origin");
+  return new Response(res.body,{status:res.status,headers});
 }
-// First writer wins, even if an old edge-cache migration races a new generation.
-// Always serve the actual persisted object, never an uncommitted candidate.
-async function persist(bucket,s,bytes,source) {
-  const contentType=imageType(bytes);
-  if(!contentType) throw Error("Image result is not a supported image");
-  await bucket.put(s.key,bytes,{onlyIf:new Headers({"If-None-Match":"*"}),httpMetadata:{contentType},customMetadata:{source}});
-  const stored=await bucket.get(s.key);
-  if(!stored) throw Error("Persistent image unavailable after write");
-  return stored;
+function json(data,status=200){return Response.json(data,{status,headers:{"Cache-Control":"no-store"}});}
+// The synchronous transaction commits a reservation before any inference.
+// A failed or interrupted attempt still counts; no duplicate attempt per scene/day.
+function reserve(storage,day,key){
+  return storage.transactionSync(()=>{
+    const sql=storage.sql;
+    if(sql.exec("SELECT 1 FROM art WHERE key = ?",key).toArray().length)return "stored";
+    if(sql.exec("SELECT 1 FROM attempts WHERE day = ? AND scene = ?",day,key).toArray().length)return "already-attempted";
+    const count=sql.exec("SELECT COUNT(*) AS n FROM attempts WHERE day = ?",day).one().n;
+    if(count>=DAILY_LIMIT)return "daily-limit";
+    sql.exec("INSERT INTO attempts(day, scene) VALUES (?, ?)",day,key);
+    return "reserved";
+  });
 }
-async function serveScene(s,env,url,ctx) {
-  const bucket=env.SCENE_ART;
-  if(!bucket) return failure("SCENE_ART binding missing");
-  const cache=caches.default;
-  const cacheKey=new Request(url.origin+scenePath(s));
-  // This namespace has only responses that were saved to persistent storage.
-  const hot=await cache.match(cacheKey);
-  if(hot) return hot;
-  const remember=(obj,source)=>{
-    const response=imageResponse(obj,source);
-    ctx.waitUntil(cache.put(cacheKey,response.clone()).catch(err=>console.warn("Edge cache write failed",err)));
-    return response;
-  };
-  let stored=await bucket.get(s.key);
-  if(stored) return remember(stored,"r2");
-  // Rescue an existing canonical v42 edge image when available, at zero AI cost.
-  const legacy=await cache.match(new Request(await legacyUrl(url.origin,s)));
-  if(legacy&&legacy.ok){
-    const bytes=await legacy.arrayBuffer();
-    if(imageType(bytes)){
-      stored=await persist(bucket,s,bytes,"legacy-cache");
-      return remember(stored,"legacy-cache");
+function artKey(s){return VERSION+"/"+s.room+"/"+s.state;}
+function imageResponse(row,source,elapsed){
+  const headers=new Headers({"Content-Type":row.type,"Cache-Control":"public, max-age=31536000, immutable","X-Gothic-Cache":source,"X-Gothic-Model":MODEL,"X-Content-Type-Options":"nosniff"});
+  if(elapsed!==undefined)headers.set("Server-Timing","ai;dur="+elapsed);
+  return new Response(row.bytes,{headers});
+}
+export class GothicArt {
+  constructor(ctx,env){
+    this.storage=ctx.storage;
+    this.env=env;
+    const sql=this.storage.sql;
+    sql.exec("CREATE TABLE IF NOT EXISTS art (key TEXT PRIMARY KEY, type TEXT NOT NULL, bytes BLOB NOT NULL)");
+    sql.exec("CREATE TABLE IF NOT EXISTS attempts (day TEXT NOT NULL, scene TEXT NOT NULL, PRIMARY KEY(day, scene))");
+  }
+  read(key){return this.storage.sql.exec("SELECT type, bytes FROM art WHERE key = ?",key).toArray()[0];}
+  async fetch(request){
+    const url=new URL(request.url);
+    const match=/^\/schnell\/schnell-art-1\/([a-z]+)$/.exec(url.pathname);
+    const s=match&&scene(match[1],url.searchParams.get("state")||"");
+    if(!s||request.method!=="GET")return json({error:"Invalid scene"},400);
+    const key=artKey(s);
+    let stage="storage";
+    try{
+      let row=this.read(key);
+      if(row)return imageResponse(row,"STORED");
+      if(!this.env.AI)return json({error:"AI binding missing"},503);
+      if(this.env.ENABLE_LIVE_IMAGES!=="true")return json({error:"Generation disabled"},503);
+      const prompt=buildPrompt(s);
+      if(prompt.length>2048)return json({error:"Prompt exceeds Schnell limit"},400);
+      const day=new Date().toISOString().slice(0,10);
+      const result=reserve(this.storage,day,key);
+      if(result==="stored"){
+        row=this.read(key);
+        if(!row)throw Error("Stored art missing");
+        return imageResponse(row,"STORED");
+      }
+      if(result!=="reserved")return json({error:result==="daily-limit"?"Daily generation limit reached":"Scene already attempted today or currently generating",dailyLimit:DAILY_LIMIT},429);
+      // Commit reservation before spending neurons, even if the request disconnects.
+      await this.storage.sync();
+      stage="inference";
+      const begin=Date.now();
+      const generated=await this.env.AI.run(MODEL,{prompt,steps:STEPS});
+      const elapsed=Date.now()-begin;
+      stage="decode";
+      const {bytes,type}=await decodeImage(generated);
+      if(bytes.byteLength>MAX_IMAGE_BYTES)throw Error("Artwork exceeds storage size limit");
+      stage="storage";
+      const buffer=bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength);
+      this.storage.sql.exec("INSERT OR IGNORE INTO art(key, type, bytes) VALUES (?, ?, ?)",key,type,buffer);
+      await this.storage.sync();
+      row=this.read(key);
+      if(!row)throw Error("Artwork write failed");
+      console.log(JSON.stringify({model:MODEL,room:s.room,state:s.state,inferenceMs:elapsed,bytes:bytes.byteLength}));
+      return imageResponse(row,"GENERATED",elapsed);
+    }catch(err){
+      console.error("Gothic artwork failed",stage,err);
+      return json(diagnostic(err,stage),503);
     }
   }
-  if(env.ENABLE_LIVE_IMAGES!=="true"||!env.AI) return failure("Scene not stored; generation disabled");
-  const day=new Date().toISOString().slice(0,10);
-  const reservation=await reserve(bucket,s,day);
-  if(reservation!=="reserved"){
-    stored=await bucket.get(s.key);
-    if(stored) return remember(stored,"r2");
-    return failure(reservation==="daily-limit"?"Daily scene generation limit reached":"Scene generation already attempted today; try again later",429);
-  }
-  // Another request may have imported the art while we acquired a reservation.
-  stored=await bucket.get(s.key);
-  if(stored) return remember(stored,"r2");
-  const seed=parseInt((await sha256Hex(s.room+"::"+s.variant)).slice(0,8),16)>>>0;
-  const result=await env.AI.run(MODEL,{prompt:buildPrompt(s),seed,width:1024,height:1024,num_steps:25});
-  const bytes=await new Response(result?.image||result).arrayBuffer();
-  stored=await persist(bucket,s,bytes,"ai");
-  return remember(stored,"generated");
 }
-
 export default {
   async fetch(request,env,ctx){
-    const url=new URL(request.url),origin=request.headers.get("Origin");
-    const send=r=>withCors(r,origin);
+    const url=new URL(request.url),send=res=>cors(res,request);
     try{
-      if(request.method==="OPTIONS") return send(new Response(null,{status:204}));
-      if(request.method==="POST"&&url.pathname==="/api/generate") return send(failure("Legacy endpoint retired",410));
-      if(request.method!=="GET") return send(failure("Method not allowed",405));
-      if(url.pathname==="/") return send(new Response("Gothic Chronicle Images"));
-      if(url.pathname==="/health") return send(json({ok:true,service:"gothic-chronicle-images",build:BUILD,artVersion:ART_VERSION,storageBound:!!env.SCENE_ART,aiBound:!!env.AI,generationEnabled:env.ENABLE_LIVE_IMAGES==="true",dailyLimit:DAILY_LIMIT}));
+      if(request.method==="OPTIONS")return send(new Response(null,{status:204}));
+      if(request.method!=="GET")return send(json({error:"Method not allowed"},405));
+      if(url.pathname==="/health")return send(json({ok:true,build:VERSION,model:MODEL,steps:STEPS,aiBound:!!env.AI,storageBound:!!env.GOTHIC_ART,generationEnabled:env.ENABLE_LIVE_IMAGES==="true",dailyLimit:DAILY_LIMIT,sceneVariants:17}));
+      if(url.pathname==="/")return send(json({service:"Gothic persistent art",model:MODEL}));
+      const state=url.searchParams.get("state")||"";
       if(url.pathname==="/image"||url.pathname.startsWith("/api/image/")){
-        const s=scene((url.searchParams.get("room")||"").trim(),url.searchParams.get("state")||"");
-        if(!s) return send(failure("Unknown room",400));
-        if(url.searchParams.get("debug")==="1") return send(json({ok:true,room:s.room,variant:s.variant,key:s.key,prompt:buildPrompt(s)}));
-        return send(new Response(null,{status:302,headers:{Location:url.origin+scenePath(s),"Cache-Control":"no-store"}}));
+        const s=scene((url.searchParams.get("room")||"").trim(),state);
+        if(!s)return send(json({error:"Unknown room"},400));
+        if(url.searchParams.get("debug")==="1")return send(json({model:MODEL,steps:STEPS,room:s.room,prompt:buildPrompt(s)}));
+        return send(new Response(null,{status:302,headers:{Location:canonical(url,s),"Cache-Control":"no-store"}}));
       }
-      const s=sceneFromPath(url.pathname);
-      if(!s) return send(failure("Not found",404));
-      if(url.search) return send(new Response(null,{status:302,headers:{Location:url.origin+scenePath(s),"Cache-Control":"no-store"}}));
-      return send(await serveScene(s,env,url,ctx));
+      // Accept old Schnell redirects, but always canonicalize the image identity.
+      const match=/^\/schnell\/(?:schnell-test-[12]|schnell-art-1)\/([a-z]+)$/.exec(url.pathname);
+      const s=match&&scene(match[1],state);
+      if(!s)return send(json({error:"Not found"},404));
+      const address=canonical(url,s);
+      if(url.href!==address)return send(new Response(null,{status:302,headers:{Location:address,"Cache-Control":"no-store"}}));
+      if(!env.GOTHIC_ART)return send(json({error:"GOTHIC_ART binding missing; deploy using Wrangler"},503));
+      const key=new Request(address);
+      try{
+        const cached=await caches.default.match(key);
+        if(cached){
+          const headers=new Headers(cached.headers);
+          headers.set("X-Gothic-Cache","EDGE");
+          headers.delete("Server-Timing");
+          return send(new Response(cached.body,{headers}));
+        }
+      }catch(err){console.warn("Cache read failed",err);}
+      const stub=env.GOTHIC_ART.get(env.GOTHIC_ART.idFromName("estate-art-v1"));
+      const response=await stub.fetch(new Request(address));
+      if(response.ok){
+        try{
+          const copy=response.clone();
+          ctx.waitUntil(caches.default.put(key,copy).catch(err=>console.warn("Cache write failed",err)));
+        }catch(err){console.warn("Cache scheduling failed",err);}
+      }
+      return send(response);
     }catch(err){
-      console.error("Gothic scene request failed",err);
-      return send(failure("Image service temporarily unavailable"));
+      console.error("Gothic request failed",err);
+      return send(json(diagnostic(err,"routing"),503));
     }
   }
 };
