@@ -12,6 +12,7 @@ const SAVE_KEY    = "gothicChronicle.save.v1";
 const OVERLAY_KEY = "gothicChronicle.overlay.v1";
 
 // ====== CONFIG ======
+const CLIENT_BUILD = "1.0.1";
 const AUTO_NARRATOR = true;
 const AUTO_IMAGES   = true;
 
@@ -260,15 +261,34 @@ try {
 const raw = localStorage.getItem(SAVE_KEY);
 if (!raw) return defaultState();
 const parsed = JSON.parse(raw);
-if (!parsed || !parsed.roomId) return defaultState();
-return { ...defaultState(), ...parsed };
+if (!parsed || !Object.hasOwn(WORLD.rooms, parsed.roomId)) return defaultState();
+const validObject = x => x && typeof x === "object" && !Array.isArray(x);
+const state = { ...defaultState(), ...parsed };
+state.inventory = Array.isArray(state.inventory)
+  ? [...new Set(state.inventory.filter(id => Object.hasOwn(WORLD.items, id)))] : [];
+for (const key of ["flags", "visited", "milestones", "taken"]) {
+  if (!validObject(state[key])) state[key] = {};
+}
+for (const id of Object.keys(state.taken)) {
+  if (!Object.hasOwn(WORLD.rooms, id) || !validObject(state.taken[id])) delete state.taken[id];
+}
+for (const [id, roomData] of Object.entries(WORLD.rooms)) {
+  for (const item of roomData.items || []) {
+    if (state.inventory.includes(item)) (state.taken[id] ||= {})[item] = true;
+  }
+}
+state.turn = Number.isSafeInteger(state.turn) && state.turn >= 0 ? state.turn : 0;
+state.chronicle = Array.isArray(state.chronicle)
+  ? state.chronicle.filter(x => typeof x === "string").slice(-500) : [];
+return state;
 } catch {
 return defaultState();
 }
 }
 
 function saveState() {
-localStorage.setItem(SAVE_KEY, JSON.stringify(STATE));
+try { localStorage.setItem(SAVE_KEY, JSON.stringify(STATE)); return true; }
+catch (err) { console.warn("Gothic save failed", err); return false; }
 }
 
 /* ---------------------------
@@ -277,7 +297,10 @@ OVERLAY STORAGE
 function loadOverlay() {
 try {
 const raw = localStorage.getItem(OVERLAY_KEY);
-return raw ? JSON.parse(raw) : null;
+const value = raw ? JSON.parse(raw) : null;
+if (!value || typeof value !== "object" || !Array.isArray(value.choices)) return null;
+if (value.roomId !== STATE.roomId || value.turn !== STATE.turn) return null;
+return value;
 } catch {
 return null;
 }
@@ -285,12 +308,15 @@ return null;
 
 function saveOverlay() {
 if (!OVERLAY) return;
-localStorage.setItem(OVERLAY_KEY, JSON.stringify(OVERLAY));
+OVERLAY.roomId = STATE.roomId;
+OVERLAY.turn = STATE.turn;
+try { localStorage.setItem(OVERLAY_KEY, JSON.stringify(OVERLAY)); }
+catch (err) { console.warn("Gothic overlay save failed", err); }
 }
 
 function clearOverlay() {
 OVERLAY = null;
-localStorage.removeItem(OVERLAY_KEY);
+try { localStorage.removeItem(OVERLAY_KEY); } catch (err) { console.warn(err); }
 }
 
 /* ---------------------------
@@ -371,6 +397,9 @@ drawer.open = false;
 INTENTS
 ---------------------------- */
 function getLegalIntents() {
+if (OVERLAY?.manual && OVERLAY.choices?.some(c => c?.id === "CUTSCENE_CONTINUE")) {
+  return [{ id: "CUTSCENE_CONTINUE", type: "continue" }];
+}
 const r = room();
 const intents = [];
 
@@ -388,11 +417,6 @@ intents.push({ id: `TAKE_${it}`, type: "take", itemId: it });
 // EXAMINE items in room
 for (const it of getRoomItemIds(STATE.roomId)) {
 intents.push({ id: `EXAMINE_${it}`, type: "examine", itemId: it, where: "room" });
-}
-
-// EXAMINE items in inventory
-for (const it of (STATE.inventory || [])) {
-intents.push({ id: `EXAMINE_INV_${it}`, type: "examine", itemId: it, where: "inv" });
 }
 
 // Iron Gate: OPEN action
@@ -432,6 +456,11 @@ intents.push({ id: "PLACE_seal", type: "use", action: "place_seal" });
 
 intents.push({ id: "INVENTORY", type: "inventory" });
 intents.push({ id: "WAIT", type: "wait" });
+
+// EXAMINE items in inventory
+for (const it of (STATE.inventory || [])) {
+intents.push({ id: `EXAMINE_INV_${it}`, type: "examine", itemId: it, where: "inv" });
+}
 
 return intents;
 }
@@ -492,6 +521,7 @@ if (intent.id === "PLACE_seal") return "Place the silver seal upon the lectern."
 if (intent.id === "UNLOCK_crypt") return "Use the iron key on the chapel’s hidden lock.";
 if (intent.id === "KNEEL_altar") return "Kneel at the altar—just for a moment.";
 
+if (intent.id === "CUTSCENE_CONTINUE") return "Continue…";
 if (intent.type === "inventory") return "Check inventory.";
 if (intent.type === "wait") return "Wait… and listen.";
 return intent.id;
@@ -548,7 +578,7 @@ tags.has("faith") ? "Old prayers cling to the air like cobwebs with teeth." :
 tags.has("dead") ? "The cold here is personal, like a name spoken in stone." :
 "The shadows arrange themselves like an audience.";
 
-const sceneText = [pick(openers), addMood, addVisible, addInv].join(" ");
+const sceneText = [narrateSceneBase(), pick(openers), addMood, addVisible, addInv].join(" ");
 
 const choiceRewrites = intents.map(intent => ({
 id: intent.id,
@@ -701,10 +731,20 @@ img.id = "sceneImage";
 img.alt = "Scene illustration";
 img.loading = "lazy";
 
-img.onerror = () => { wrap.style.display = "none"; };
-img.onload  = () => {
-wrap.style.display = "block";
-requestAnimationFrame(() => img.classList.add("is-loaded"));
+const status = document.createElement("div");
+status.id = "sceneImageStatus";
+status.className = "scene-image-status";
+status.setAttribute("role", "status");
+wrap.appendChild(status);
+img.onerror = () => {
+  img.hidden = true;
+  status.textContent = "Illustration unavailable. The adventure continues.";
+  status.hidden = false;
+};
+img.onload = () => {
+  img.hidden = false;
+  status.hidden = true;
+  requestAnimationFrame(() => img.classList.add("is-loaded"));
 };
 
 wrap.appendChild(img);
@@ -730,7 +770,7 @@ const IMAGE_PROMPT_VERSION = 42; // bump this whenever prompt logic changes
 
 
 const stateSig = `f:${flags}|m:${miles}`;
-return `${CF_IMAGE_BASE}?room=${encodeURIComponent(roomId)}&seed=${encodeURIComponent(roomId)}&state=${encodeURIComponent(stateSig)}&v=${IMAGE_PROMPT_VERSION}&t=${Date.now()}`;
+return `${CF_IMAGE_BASE}?room=${encodeURIComponent(roomId)}&seed=${encodeURIComponent(roomId)}&state=${encodeURIComponent(stateSig)}&v=${IMAGE_PROMPT_VERSION}`;
 }
 
 /* ---------------------------
@@ -784,7 +824,24 @@ return { accepted: filtered.length, legal: legalSet.size };
 APPLY INTENT
 ---------------------------- */
 function applyIntent(intent) {
+const legal = getLegalIntents().find(candidate => candidate.id === intent?.id);
+if (!legal) return;
+intent = legal;
+if (intent.type === "examine") {
+  const it = WORLD.items[intent.itemId];
+  showDrawer(it?.name || intent.itemId, it?.examine || "Nothing more yields itself.");
+  return;
+}
+if (intent.type === "inventory") {
+  showDrawer("Inventory", inventoryText());
+  return;
+}
 clearOverlay();
+if (intent.id === "CUTSCENE_CONTINUE") {
+  saveState();
+  render();
+  return;
+}
 
 // Turn advances on every action
 STATE.turn += 1;
@@ -817,8 +874,8 @@ render();
 return;
 }
 
-// Non-move actions happen "in place"
-handleFirstVisitForCurrentRoom();
+// In-place actions are not new visits.
+if (!STATE.visited[STATE.roomId]) handleFirstVisitForCurrentRoom();
 
 const r = room();
 
@@ -869,16 +926,6 @@ addChron(`Turn ${STATE.turn}: Tried to take ${itemId}, but it wasn't there.`);
 }
 saveState();
 render();
-return;
-}
-
-if (intent.type === "examine") {
-const it = WORLD.items[intent.itemId];
-const title = it?.name || intent.itemId;
-const body  = it?.examine || "Nothing more yields itself.";
-addChron(`Turn ${STATE.turn}: Examined ${title}.`);
-saveState();
-showDrawer(title, body);
 return;
 }
 
@@ -948,23 +995,8 @@ render();
 return;
 }
 
-if (intent.type === "inventory") {
-addChron(`Turn ${STATE.turn}: Checked inventory.`);
-saveState();
-showDrawer("Inventory", inventoryText());
-return;
-}
-
 if (intent.type === "wait") {
 addChron(`Turn ${STATE.turn}: Waited. The estate waited back.`);
-saveState();
-render();
-return;
-}
-
-// ✅ Cutscene continue
-if (intent.id === "CUTSCENE_CONTINUE") {
-clearOverlay();
 saveState();
 render();
 return;
@@ -1004,13 +1036,18 @@ OVERLAY = buildAutoOverlay(intents);
 saveOverlay();
 }
 
-if (AUTO_IMAGES) {
+if (AUTO_IMAGES && isGameActive()) {
 const img = ensureSceneImageElement();
 if (img) {
 const url = imageUrlForRoom(STATE.roomId);
 if (url) {
-img.style.display = "";
-img.src = url;
+if (img.getAttribute("src") !== url) {
+  img.hidden = true;
+  img.classList.remove("is-loaded");
+  const status = document.getElementById("sceneImageStatus");
+  if (status) { status.hidden = false; status.textContent = "Illustrating the scene…"; }
+  img.src = url;
+}
 } else {
 img.style.display = "none";
 }
@@ -1028,13 +1065,13 @@ metaEl.textContent =
 (visible.length ? `You notice: ${visible.join(", ")}.` : `Nothing obvious presents itself.`);
 
 choicesEl.innerHTML = "";
-for (let i = 0; i < intents.length && i < 9; i++) {
+for (let i = 0; i < intents.length; i++) {
 const intent = intents[i];
 const btn = document.createElement("button");
 btn.className = "choice";
 
 const overlayText = getOverlayChoiceText(intent.id);
-btn.textContent = `${i + 1}) ${overlayText || prettyChoiceBase(intent)}`;
+btn.textContent = `${i < 9 ? `${i + 1}) ` : ""}${overlayText || prettyChoiceBase(intent)}`;
 
 btn.onclick = () => {
 if (window.gcMusicKick) window.gcMusicKick();
@@ -1056,8 +1093,13 @@ window.addEventListener("keydown", (e) => {
 if (e.repeat) return;
 
 // ✅ ignore unless gameUI is active
-if (!isGameActive()) return;
-
+if (!isGameActive() || e.ctrlKey || e.altKey || e.metaKey) return;
+if (e.target?.closest?.("input, textarea, select, button, summary, [contenteditable=true]")) return;
+if (e.key === "Enter") {
+  const first = getLegalIntents()[0];
+  if (first) { e.preventDefault(); hideDrawer(); applyIntent(first); }
+  return;
+}
 if (e.key >= "1" && e.key <= "9") {
 const i = parseInt(e.key, 10) - 1;
 const intents = getLegalIntents();
@@ -1095,17 +1137,19 @@ if (btnChron) btnChron.onclick = () =>
 showDrawer("Chronicle", STATE.chronicle.slice(-140).join("\n\n"));
 
 if (btnSave) btnSave.onclick = () => {
-saveState();
-showDrawer("Saved", "State saved to localStorage.");
+if (saveState()) showDrawer("Saved", "State saved to localStorage.");
+else showDrawer("Save failed", "Browser storage is unavailable. Your session is still active.");
 };
 
 if (btnReset) btnReset.onclick = () => {
+if (!confirm("Erase your Gothic Chronicle save and restart?")) return;
 localStorage.removeItem(SAVE_KEY);
 localStorage.removeItem(OVERLAY_KEY);
 
 // stop music + clear prefs
 try {
-if (bgm) { bgm.pause(); bgm.currentTime = 0; }
+if (window.gcMusicStop) window.gcMusicStop();
+else if (bgm) { bgm.pause(); bgm.currentTime = 0; }
 localStorage.removeItem("gothicChronicle.bgm.v1");
 localStorage.removeItem("gothicChronicle.bgmVol.v1");
 if (btnMusic) btnMusic.textContent = "Music: Off";
@@ -1154,6 +1198,10 @@ const volPct = Math.max(0, Math.min(100, isFinite(savedVol) ? savedVol : 45));
 if (bgmVol) bgmVol.value = String(volPct);
 
 let playing = false;
+let starting = false;
+let fade = null;
+let musicEpoch = 0;
+function clearFade() { if (fade !== null) { clearInterval(fade); fade = null; } }
 
 function targetVolume() {
 const v = parseInt(localStorage.getItem(KEY_VOL) || String(volPct), 10);
@@ -1167,9 +1215,14 @@ btnMusic.textContent = (playing || prefOn) ? "Music: On" : "Music: Off";
 }
 
 async function start() {
+if (starting || playing) return;
+starting = true;
+const epoch = ++musicEpoch;
+clearFade();
 try {
 bgm.volume = 0;
 await bgm.play();
+if (epoch !== musicEpoch) { if (!playing) bgm.pause(); return; }
 
 playing = true;
 localStorage.setItem(KEY_ON, "1");
@@ -1178,18 +1231,20 @@ syncLabel();
 const target = targetVolume();
 let v = 0;
 
-const fade = setInterval(() => {
+fade = setInterval(() => {
 v += 0.02;
 bgm.volume = Math.min(v, target);
-if (v >= target) clearInterval(fade);
+if (v >= target) clearFade();
 }, 120);
 } catch {
-playing = false;
-syncLabel();
-}
+if (epoch === musicEpoch) { playing = false; syncLabel(); }
+} finally { if (epoch === musicEpoch) starting = false; }
 }
 
 function stop() {
+++musicEpoch;
+starting = false;
+clearFade();
 playing = false;
 localStorage.setItem(KEY_ON, "0");
 bgm.pause();
@@ -1199,8 +1254,9 @@ syncLabel();
 
 syncLabel();
 
+window.gcMusicStop = stop;
 btnMusic.onclick = async () => {
-if (playing) stop();
+if (playing || starting) stop();
 else await start();
 };
 
@@ -1209,7 +1265,7 @@ bgmVol.addEventListener("input", () => {
 const v = parseInt(bgmVol.value, 10);
 const clamped = Math.max(0, Math.min(100, isFinite(v) ? v : 45));
 localStorage.setItem(KEY_VOL, String(clamped));
-if (playing) bgm.volume = clamped / 100;
+if (playing) { clearFade(); bgm.volume = clamped / 100; }
 });
 }
 
@@ -1231,7 +1287,8 @@ window.addEventListener("keydown", firstKick, { once: true });
 BOOT
 ---------------------------- */
 bindButtons();
-render();
+const buildLabel = document.getElementById("clientBuild");
+if (buildLabel) buildLabel.textContent = `Build ${CLIENT_BUILD}`;
 
 function showGame(fromContinue = false) {
 const title = document.getElementById("titleScreen");
@@ -1250,6 +1307,7 @@ STATE = loadState();
 OVERLAY = loadOverlay();
 }
 
+saveState();
 render();
 if (window.gcMusicKick) window.gcMusicKick();
 }
@@ -1266,7 +1324,9 @@ return hasSaveNow;
 
 refreshContinueVisibility();
 
-if (btnStart) btnStart.addEventListener("click", () => showGame(false));
+if (btnStart) btnStart.addEventListener("click", () => {
+  if (!localStorage.getItem(SAVE_KEY) || confirm("Begin a new story and replace the existing save?")) showGame(false);
+});
 if (btnCont)  btnCont.addEventListener("click", () => showGame(true));
 
 window.addEventListener("keydown", (e) => {
