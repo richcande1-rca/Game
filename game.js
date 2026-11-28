@@ -12,7 +12,7 @@ const SAVE_KEY    = "gothicChronicle.save.v1";
 const OVERLAY_KEY = "gothicChronicle.overlay.v1";
 
 // ====== CONFIG ======
-const CLIENT_BUILD = "1.0.1";
+const CLIENT_BUILD = "1.0.2";
 const AUTO_NARRATOR = true;
 const AUTO_IMAGES   = true;
 
@@ -729,7 +729,8 @@ if (!img) {
 img = document.createElement("img");
 img.id = "sceneImage";
 img.alt = "Scene illustration";
-img.loading = "lazy";
+// This image is hidden during loading; lazy loading would prevent the request.
+img.loading = "eager";
 
 const status = document.createElement("div");
 status.id = "sceneImageStatus";
