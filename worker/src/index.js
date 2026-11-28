@@ -1,190 +1,67 @@
-// src/index.js
-// Gothic Chronicle Worker – clean routing version (FINAL w/ versioned cache bust)
-
-const ALLOWED_ORIGINS = new Set([
-  'https://richcande1-rca.github.io',
-]);
-
-function corsHeaders(origin) {
-  const ok = origin && ALLOWED_ORIGINS.has(origin);
-  return {
-    'Access-Control-Allow-Origin': ok ? origin : 'null',
-    'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-    'Access-Control-Max-Age': '86400',
-    'Vary': 'Origin',
-  };
-}
+// Gothic Chronicle: persistent, canonical scene artwork.
+const BUILD = "1.1.0";
+const ART_VERSION = "1";
+const DAILY_LIMIT = 2;
+const MODEL = "@cf/leonardo/phoenix-1.0";
+const ROOMS = new Set(["gate","wallpath","servicedoor","kitchen","courtyard","foyer","library","sealedpassage","chapel","gallery","upperlanding","masterbed","nursery","crypt","cellar"]);
+const ROOM_DESCRIPTIONS = {
+  gate: "rusted iron entrance gate of an ancient estate",
+  wallpath: "outer stone wall path",
+  servicedoor: "old wooden service door",
+  sealedpassage: "secret stone passage",
+  upperlanding: "upper staircase landing",
+  masterbed: "master bedroom"
+};
+const ALLOWED_ORIGIN = "https://richcande1-rca.github.io";
 
 function withCors(response, origin) {
-  const h = new Headers(response.headers);
-  const cors = corsHeaders(origin);
-  for (const [k, v] of Object.entries(cors)) h.set(k, v);
-  return new Response(response.body, { status: response.status, headers: h });
+  const headers = new Headers(response.headers);
+  if (origin === ALLOWED_ORIGIN) headers.set("Access-Control-Allow-Origin", origin);
+  headers.set("Access-Control-Allow-Methods", "GET, OPTIONS");
+  headers.set("Vary", "Origin");
+  return new Response(response.body, {status:response.status, headers});
 }
-
-function json(data, status = 200) {
-  return new Response(JSON.stringify(data, null, 2), {
-    status,
-    headers: { 'Content-Type': 'application/json; charset=utf-8' },
-  });
+function json(data, status=200) {
+  return new Response(JSON.stringify(data), {status, headers:{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store"}});
 }
-
-function clampUInt32(n) {
-  return (Number(n) >>> 0);
+function failure(error, status=503) { return json({ok:false,error},status); }
+function scene(room, state="") {
+  if (!ROOMS.has(room)) return null;
+  const flags = new Set(state.split("|").filter(p=>p.startsWith("f:")).flatMap(p=>p.slice(2).split(",")).map(s=>s.trim()));
+  const candle = flags.has("candle_lit");
+  const character = room === "courtyard" && flags.has("courtyard_ghost_seen") ? "ghost" :
+    room === "kitchen" && flags.has("butcher_seen") ? "butcher" : "empty";
+  const variant = (candle ? "lit" : "dark") + "-" + character;
+  const visualFlags = [candle && "candle_lit", character==="ghost" && "courtyard_ghost_seen", character==="butcher" && "butcher_seen"].filter(Boolean).sort();
+  return {room,variant,flags:visualFlags,key:"art/v"+ART_VERSION+"/"+room+"/"+variant};
 }
+function sceneFromPath(path) {
+  const m = /^\/scene\/v1\/([a-z]+)\/(dark|lit)-(empty|ghost|butcher)$/.exec(path);
+  if (!m) return null;
+  const [,room,lighting,character] = m;
+  const s = scene(room,"f:"+[lighting==="lit"&&"candle_lit",character==="ghost"&&"courtyard_ghost_seen",character==="butcher"&&"butcher_seen"].filter(Boolean).join(","));
+  return s && s.variant===lighting+"-"+character ? s : null;
+}
+function scenePath(s) { return "/scene/v"+ART_VERSION+"/"+s.room+"/"+s.variant; }
 
 async function sha256Hex(text) {
-  const bytes = new TextEncoder().encode(text);
-  const digest = await crypto.subtle.digest('SHA-256', bytes);
-  return [...new Uint8Array(digest)]
-    .map(b => b.toString(16).padStart(2, '0'))
-    .join('');
+  const digest = await crypto.subtle.digest("SHA-256",new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map(b=>b.toString(16).padStart(2,"0")).join("");
 }
-
-async function seedFromText(text) {
-  const hex = await sha256Hex(text);
-  return clampUInt32(parseInt(hex.slice(0, 8), 16));
+async function legacyUrl(origin,s) {
+  const room=s.room,state="f:"+s.flags.join(",")+"|m:",seed=room,v="42";
+  const hash=await sha256Hex(JSON.stringify({room,state,seed,v,w:768,h:768}));
+  return origin+"/api/image/img_"+hash+".jpg?room="+encodeURIComponent(room)+"&state="+encodeURIComponent(state)+"&seed="+encodeURIComponent(seed)+"&v="+v;
 }
-
-// Parse state like: f:courtyard_ghost_seen,candle_lit|m:m_courtyard_first
-function parseState(stateStr) {
-  const out = { flags: new Set(), miles: new Set() };
-  if (!stateStr) return out;
-
-  const parts = stateStr.split('|');
-  for (const p of parts) {
-    if (p.startsWith('f:')) {
-      p.slice(2).split(',').map(s => s.trim()).filter(Boolean).forEach(s => out.flags.add(s));
-    } else if (p.startsWith('m:')) {
-      p.slice(2).split(',').map(s => s.trim()).filter(Boolean).forEach(s => out.miles.add(s));
-    }
-  }
-  return out;
-}
-
-export default {
-  async fetch(request, env, ctx) {
-    const url = new URL(request.url);
-    const origin = request.headers.get('Origin');
-    const method = request.method.toUpperCase();
-
-    // =====================
-    // CORS PREFLIGHT
-    // =====================
-    if (method === 'OPTIONS') {
-      return new Response(null, { status: 204, headers: corsHeaders(origin) });
-    }
-
-    // =====================
-    // ROOT
-    // =====================
-    if (method === 'GET' && url.pathname === '/') {
-      return withCors(
-        new Response('Hello World!', { headers: { 'Content-Type': 'text/plain' } }),
-        origin
-      );
-    }
-
-    // =====================
-    // HEALTH CHECK
-    // =====================
-    if (method === 'GET' && url.pathname === '/health') {
-      return withCors(
-        json({ ok: true, service: 'gothic-chronicle-images', ts: Date.now() }),
-        origin
-      );
-    }
-
-    // =====================
-    // IMAGE REDIRECT
-    // GET /image?room=&state=&seed=&v=&t=
-    // =====================
-    if (method === 'GET' && url.pathname === '/image') {
-      const room = (url.searchParams.get('room') || '').trim();
-      const state = (url.searchParams.get('state') || '').trim();
-      const seedParam = (url.searchParams.get('seed') || room).trim();
-      const v = (url.searchParams.get('v') || '1').trim(); // prompt/cache version
-
-      if (!room) {
-        return withCors(json({ ok: false, error: 'Missing ?room=' }, 400), origin);
-      }
-
-      // IMPORTANT: include seed + v in payload so imageId changes when prompts change
-      const payload = { room, state, seed: seedParam, v, w: 768, h: 768 };
-      const imageId = 'img_' + await sha256Hex(JSON.stringify(payload));
-
-      const redirectUrl =
-        `${url.origin}/api/image/${imageId}.jpg` +
-        `?room=${encodeURIComponent(room)}` +
-        `&state=${encodeURIComponent(state)}` +
-        `&seed=${encodeURIComponent(seedParam)}` +
-        `&v=${encodeURIComponent(v)}` +
-        (url.searchParams.get('debug') === '1' ? `&debug=1` : '');
-
-      return withCors(
-        new Response(null, { status: 302, headers: { Location: redirectUrl } }),
-        origin
-      );
-    }
-
-    // =====================
-    // API GENERATE (JSON helper)
-    // =====================
-    if (method === 'POST' && url.pathname === '/api/generate') {
-      let body;
-      try {
-        body = await request.json();
-      } catch {
-        return withCors(json({ ok: false, error: 'Invalid JSON' }, 400), origin);
-      }
-
-      if (!body?.prompt) {
-        return withCors(json({ ok: false, error: 'Missing prompt' }, 400), origin);
-      }
-
-      const payload = {
-        prompt: body.prompt,
-        seed: body.seed ?? 0,
-        w: body.w ?? 768,
-        h: body.h ?? 768
-      };
-
-      const imageId = 'img_' + await sha256Hex(JSON.stringify(payload));
-
-      return withCors(
-        json({ ok: true, imageId, url: `${url.origin}/api/image/${imageId}.jpg` }),
-        origin
-      );
-    }
-
-    // =====================
-    // REAL IMAGE GENERATION (DETERMINISTIC + CACHED)
-    // =====================
-    if (method === 'GET' && url.pathname.startsWith('/api/image/')) {
-      try {
-        const room = (url.searchParams.get('room') || 'gothic estate').trim();
-        const state = (url.searchParams.get('state') || '').trim();
-        const seedParam = (url.searchParams.get('seed') || room).trim();
-        const v = (url.searchParams.get('v') || '1').trim(); // keep in URL for cache identity
-
-        // Cache key = full request URL (includes room/state/seed/v + /api/image/<id>.jpg)
-        const cacheKey = new Request(url.toString(), { method: 'GET' });
-        const cache = caches.default;
-
-        // 1) Try cache first
-        const cached = await cache.match(cacheKey);
-        if (cached) return withCors(cached, origin);
-
-        const st = parseState(state);
-
+function buildPrompt(s) {
+  const room=s.room,st={flags:new Set(s.flags)};
         const roomKey = room.toLowerCase();
         const isCourtyard = roomKey.includes('courtyard');
 
         // ===== PROMPT BUILD =====
         const sceneLine = isCourtyard
           ? 'Scene: a moonlit gothic stone courtyard with a central cracked stone fountain clearly visible at center frame.'
-          : `Scene: ${room}.`;
+          : `Scene: ${ROOM_DESCRIPTIONS[room] || room}.`;
 
         let prompt =
           'Ultra realistic cinematic gothic horror. ' +
@@ -247,67 +124,112 @@ export default {
             ' No cartoon gore, no exaggerated slasher styling. ';
         }
 
-        // 2) Deterministic seed
-        // Courtyard: stable composition across state changes
-        // Other rooms: state influences composition (optional)
-        let seedKey = `${room}::${seedParam}`;
 
-        if (isCourtyard && st.flags.has('courtyard_ghost_seen')) {
-          // new deterministic camera for the ghost moment
-          seedKey = `${room}::${seedParam}::ghost`;
-        } else if (roomKey.includes('kitchen') && st.flags.has('butcher_seen')) {
-          // new deterministic camera for the butcher moment
-          seedKey = `${room}::${seedParam}::butcher`;
-        } else if (!isCourtyard) {
-          seedKey = `${room}::${state}::${seedParam}`;
-        }
-
-        const seed = await seedFromText(seedKey);
-
-        // Debug mode
-        if (url.searchParams.get('debug') === '1') {
-          return withCors(
-            json({ ok: true, room, state, seedParam, v, isCourtyard, seedKey, seed, prompt }),
-            origin
-          );
-        }
-
-        // 3) Generate
-        const result = await env.AI.run('@cf/leonardo/phoenix-1.0', {
-          prompt,
-          seed
-        });
-
-        const imageData = result?.image || result;
-
-        const response = new Response(imageData, {
-          status: 200,
-          headers: {
-            'Content-Type': 'image/jpeg',
-            'Cache-Control': 'public, max-age=31536000, immutable',
-          }
-        });
-
-        // 4) Store in edge cache (async)
-        ctx.waitUntil(cache.put(cacheKey, response.clone()));
-
-        return withCors(response, origin);
-      } catch (err) {
-        return withCors(
-          json({
-            ok: false,
-            error: 'Image generation failed',
-            detail: String(err?.message || err),
-            hasAI: !!env.AI
-          }, 500),
-          origin
-        );
-      }
+  return prompt;
+}
+// Conditional creation is atomic in R2. A failed/abandoned attempt still consumes
+// a slot, so failures cannot bypass the budget. Never delete today's reservations.
+async function claim(bucket,key,value) {
+  return Boolean(await bucket.put(key,value,{onlyIf:new Headers({"If-None-Match":"*"})}));
+}
+async function reserve(bucket,s,day) {
+  // One generation attempt per scene/day; also prevents concurrent duplicates.
+  if (!await claim(bucket,"quota/"+day+"/scene/"+s.room+"/"+s.variant,"reserved")) return "already-attempted";
+  for(let i=0;i<DAILY_LIMIT;i++){
+    if(await claim(bucket,"quota/"+day+"/slot/"+i,s.key)) return "reserved";
+  }
+  return "daily-limit";
+}
+function imageType(bytes) {
+  const a=new Uint8Array(bytes);
+  if(a.length>=4&&a[0]===255&&a[1]===216&&a[2]===255) return "image/jpeg";
+  if(a.length>=8&&a[0]===137&&a[1]===80&&a[2]===78&&a[3]===71&&a[4]===13&&a[5]===10&&a[6]===26&&a[7]===10) return "image/png";
+  if(a.length>=12&&a[0]===82&&a[1]===73&&a[2]===70&&a[3]===70&&a[8]===87&&a[9]===69&&a[10]===66&&a[11]===80) return "image/webp";
+  return null;
+}
+function imageResponse(object,source) {
+  return new Response(object.body,{headers:{
+    "Content-Type":object.httpMetadata?.contentType || "image/jpeg",
+    "Cache-Control":"public, max-age=31536000, immutable",
+    "X-Gothic-Art-Source":source,
+    "X-Content-Type-Options":"nosniff"
+  }});
+}
+// First writer wins, even if an old edge-cache migration races a new generation.
+// Always serve the actual persisted object, never an uncommitted candidate.
+async function persist(bucket,s,bytes,source) {
+  const contentType=imageType(bytes);
+  if(!contentType) throw Error("Image result is not a supported image");
+  await bucket.put(s.key,bytes,{onlyIf:new Headers({"If-None-Match":"*"}),httpMetadata:{contentType},customMetadata:{source}});
+  const stored=await bucket.get(s.key);
+  if(!stored) throw Error("Persistent image unavailable after write");
+  return stored;
+}
+async function serveScene(s,env,url,ctx) {
+  const bucket=env.SCENE_ART;
+  if(!bucket) return failure("SCENE_ART binding missing");
+  const cache=caches.default;
+  const cacheKey=new Request(url.origin+scenePath(s));
+  // This namespace has only responses that were saved to persistent storage.
+  const hot=await cache.match(cacheKey);
+  if(hot) return hot;
+  const remember=(obj,source)=>{
+    const response=imageResponse(obj,source);
+    ctx.waitUntil(cache.put(cacheKey,response.clone()).catch(err=>console.warn("Edge cache write failed",err)));
+    return response;
+  };
+  let stored=await bucket.get(s.key);
+  if(stored) return remember(stored,"r2");
+  // Rescue an existing canonical v42 edge image when available, at zero AI cost.
+  const legacy=await cache.match(new Request(await legacyUrl(url.origin,s)));
+  if(legacy&&legacy.ok){
+    const bytes=await legacy.arrayBuffer();
+    if(imageType(bytes)){
+      stored=await persist(bucket,s,bytes,"legacy-cache");
+      return remember(stored,"legacy-cache");
     }
+  }
+  if(env.ENABLE_LIVE_IMAGES!=="true"||!env.AI) return failure("Scene not stored; generation disabled");
+  const day=new Date().toISOString().slice(0,10);
+  const reservation=await reserve(bucket,s,day);
+  if(reservation!=="reserved"){
+    stored=await bucket.get(s.key);
+    if(stored) return remember(stored,"r2");
+    return failure(reservation==="daily-limit"?"Daily scene generation limit reached":"Scene generation already attempted today; try again later",429);
+  }
+  // Another request may have imported the art while we acquired a reservation.
+  stored=await bucket.get(s.key);
+  if(stored) return remember(stored,"r2");
+  const seed=parseInt((await sha256Hex(s.room+"::"+s.variant)).slice(0,8),16)>>>0;
+  const result=await env.AI.run(MODEL,{prompt:buildPrompt(s),seed,width:1024,height:1024,num_steps:25});
+  const bytes=await new Response(result?.image||result).arrayBuffer();
+  stored=await persist(bucket,s,bytes,"ai");
+  return remember(stored,"generated");
+}
 
-    // =====================
-    // FALLBACK
-    // =====================
-    return withCors(json({ ok: false, error: 'Not found' }, 404), origin);
+export default {
+  async fetch(request,env,ctx){
+    const url=new URL(request.url),origin=request.headers.get("Origin");
+    const send=r=>withCors(r,origin);
+    try{
+      if(request.method==="OPTIONS") return send(new Response(null,{status:204}));
+      if(request.method==="POST"&&url.pathname==="/api/generate") return send(failure("Legacy endpoint retired",410));
+      if(request.method!=="GET") return send(failure("Method not allowed",405));
+      if(url.pathname==="/") return send(new Response("Gothic Chronicle Images"));
+      if(url.pathname==="/health") return send(json({ok:true,service:"gothic-chronicle-images",build:BUILD,artVersion:ART_VERSION,storageBound:!!env.SCENE_ART,aiBound:!!env.AI,generationEnabled:env.ENABLE_LIVE_IMAGES==="true",dailyLimit:DAILY_LIMIT}));
+      if(url.pathname==="/image"||url.pathname.startsWith("/api/image/")){
+        const s=scene((url.searchParams.get("room")||"").trim(),url.searchParams.get("state")||"");
+        if(!s) return send(failure("Unknown room",400));
+        if(url.searchParams.get("debug")==="1") return send(json({ok:true,room:s.room,variant:s.variant,key:s.key,prompt:buildPrompt(s)}));
+        return send(new Response(null,{status:302,headers:{Location:url.origin+scenePath(s),"Cache-Control":"no-store"}}));
+      }
+      const s=sceneFromPath(url.pathname);
+      if(!s) return send(failure("Not found",404));
+      if(url.search) return send(new Response(null,{status:302,headers:{Location:url.origin+scenePath(s),"Cache-Control":"no-store"}}));
+      return send(await serveScene(s,env,url,ctx));
+    }catch(err){
+      console.error("Gothic scene request failed",err);
+      return send(failure("Image service temporarily unavailable"));
+    }
   }
 };
