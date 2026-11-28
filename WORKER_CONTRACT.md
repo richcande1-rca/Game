@@ -45,6 +45,6 @@ The frontend and Worker must stay in sync on room names, state flags, milestones
 
 - The frontend sends only visual state. The Worker owns prompt version 43 and canonicalizes room, seed and state to 34 possible scene variants. Arbitrary room names are rejected. Legacy image URLs redirect to canonical URLs.
 - `/health` reports build and prompt versions and generation status. Debug requests never call AI.
-- Cache misses return 503 unless the operator sets `ENABLE_LIVE_IMAGES=true` and configures the AI binding. Do not enable it publicly until a durable global quota/rate limit is in place. Same-isolate request deduplication is not a global quota; edge caches are not permanent storage.
+- Cache misses return 503 unless the operator sets `ENABLE_LIVE_IMAGES=true` and configures the AI binding. Do not enable it publicly until a durable global quota/rate limit is in place. Concurrent generation deduplication needs a durable coordinator; edge caches are not permanent storage.
 - `POST /api/generate` returns 410 (unused legacy stub). Existing frontend uses GET only.
 - This changes cache identity; old images are not guaranteed to remain cached. Confirm production deployment source and prepare persistent fallback artwork before switching the live Worker.
