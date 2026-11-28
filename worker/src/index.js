@@ -5,7 +5,6 @@ const WORKER_BUILD = "1.0.1";
 const PROMPT_VERSION = "43";
 const ROOMS = new Set(["gate","wallpath","servicedoor","kitchen","courtyard","foyer","library","sealedpassage","chapel","gallery","upperlanding","masterbed","nursery","crypt","cellar"]);
 const SCENE_NAMES = { gate: "rusted iron entrance gate", wallpath: "outer stone wall path", servicedoor: "locked wooden service door", sealedpassage: "secret stone passage", upperlanding: "upper staircase landing", masterbed: "master bedroom" };
-const pending = new Map();
 
 function canonicalScene(url) {
   const room = (url.searchParams.get("room") || "").trim();
@@ -258,27 +257,14 @@ export default {
         }
         if (!env.AI) return withCors(json({ ok: false, error: "AI binding unavailable" }, 503), origin);
 
-        const key = canonical.toString();
-        let task = pending.get(key);
-        if (!task) {
-          task = (async () => {
-            const result = await env.AI.run("@cf/leonardo/phoenix-1.0", { prompt, seed });
-            const data = result?.image || result;
-            const response = new Response(data, {
-              status: 200,
-              headers: { "Content-Type": "image/jpeg", "Cache-Control": "public, max-age=31536000, immutable" }
-            });
-            const bytes = await response.arrayBuffer();
-            try { await cache.put(cacheKey, new Response(bytes, { headers: response.headers })); }
-            catch (err) { console.warn("Scene cache write failed", err); }
-            return { bytes, headers: response.headers };
-          })();
-          pending.set(key, task);
-          const cleanup = () => { if (pending.get(key) === task) pending.delete(key); };
-          ctx.waitUntil(task.then(cleanup, cleanup));
-        }
-        const image = await task;
-        return withCors(new Response(image.bytes, { headers: image.headers }), origin);
+        const result = await env.AI.run("@cf/leonardo/phoenix-1.0", { prompt, seed });
+        const data = result?.image || result;
+        const response = new Response(data, {
+          status: 200,
+          headers: { "Content-Type": "image/jpeg", "Cache-Control": "public, max-age=31536000, immutable" }
+        });
+        ctx.waitUntil(cache.put(cacheKey, response.clone()).catch(err => console.warn("Scene cache write failed", err)));
+        return withCors(response, origin);
       } catch (err) {
         console.error('Image generation failed', err);
         return withCors(
