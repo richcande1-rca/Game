@@ -2,7 +2,7 @@
 // No R2, paid services, or frontend changes. Deploy only to a free-plan Worker.
 const MODEL = "@cf/black-forest-labs/flux-1-schnell";
 const STEPS = 4;
-const VERSION = "schnell-test-1";
+const VERSION = "schnell-test-2";
 const ROOMS = new Set(["gate","wallpath","servicedoor","kitchen","courtyard","foyer","library","sealedpassage","chapel","gallery","upperlanding","masterbed","nursery","crypt","cellar"]);
 function scene(room,state="") {
   if(!ROOMS.has(room))return null;
@@ -87,11 +87,50 @@ function buildPrompt(s){
 function canonical(url,s) {
   return url.origin+"/schnell/"+VERSION+"/"+s.room+"?state="+encodeURIComponent(s.state);
 }
-function decodeImage(result){
-  if(typeof result?.image!=="string"||!result.image)throw Error("Expected base64 image");
-  const bytes=Uint8Array.from(atob(result.image),ch=>ch.charCodeAt(0));
-  if(bytes.length<4||bytes[0]!==255||bytes[1]!==216||bytes[2]!==255)throw Error("Expected JPEG image");
-  return bytes;
+async function decodeImage(result){
+  let value=result?.image ?? result?.result?.image ?? result;
+  if(value instanceof Response){
+    if(!value.ok)throw Error("AI returned HTTP "+value.status);
+    if((value.headers.get("Content-Type")||"").includes("json"))return decodeImage(await value.json());
+    value=await value.arrayBuffer();
+  }
+  let bytes;
+  if(typeof value==="string"&&value){
+    const encoded=value.replace(/^data:image\/[a-z0-9.+-]+;base64,/i,"").replace(/\s/g,"");
+    bytes=Uint8Array.from(atob(encoded),ch=>ch.charCodeAt(0));
+  }else if(value instanceof ArrayBuffer){
+    bytes=new Uint8Array(value);
+  }else if(ArrayBuffer.isView(value)){
+    bytes=new Uint8Array(value.buffer,value.byteOffset,value.byteLength);
+  }else if(value instanceof ReadableStream){
+    bytes=new Uint8Array(await new Response(value).arrayBuffer());
+  }else{
+    throw Error("AI response did not contain image data");
+  }
+  let type;
+  if(bytes.length>=4&&bytes[0]===255&&bytes[1]===216&&bytes[2]===255)type="image/jpeg";
+  else if(bytes.length>=8&&[137,80,78,71,13,10,26,10].every((b,i)=>bytes[i]===b))type="image/png";
+  else if(bytes.length>=12&&[82,73,70,70].every((b,i)=>bytes[i]===b)&&[87,69,66,80].every((b,i)=>bytes[8+i]===b))type="image/webp";
+  else throw Error("AI returned unrecognized image bytes");
+  return {bytes,type};
+}
+function diagnostic(err,stage){
+  // Do not expose credentials, request payloads or arbitrary upstream messages.
+  const message=String(err?.message||err||"");
+  const code=message.match(/\b(?:AiError|AIError|InferenceError):?\s*([0-9]{4,5})\b/i)?.[1] ??
+    (/^\d{3,5}$/.test(String(err?.code??""))?String(err.code):null);
+  let reason="See Worker log for full exception";
+  if(stage==="inference"){
+    if(/quota|neurons|rate.limit|too many requests|daily limit|\b429\b/i.test(message))reason="AI quota or rate limit";
+    else if(/model.*(?:not found|unavailable|deprecated|unsupported)|unknown model/i.test(message))reason="Model unavailable";
+    else if(/unauthori[sz]ed|forbidden|permission|\b401\b|\b403\b/i.test(message))reason="AI authorization or permission error";
+    else if(/timeout|timed out|overload/i.test(message))reason="AI timeout or overload";
+    else if(/invalid|schema|parameter|validation/i.test(message))reason="AI input validation error";
+    else reason="Workers AI inference threw an exception";
+  }else if(stage==="decode"){
+    reason=/unrecognized image bytes/.test(message)?"Unrecognized image format":/did not contain image/.test(message)?"Missing image data":"Image decoding failed";
+  }
+  return {error:"Schnell image generation failed",build:VERSION,stage,reason,...(code?{code}:{})};
 }
 function cors(res,request){
   const headers=new Headers(res.headers);
@@ -105,6 +144,7 @@ function json(data,status=200){return Response.json(data,{status,headers:{"Cache
 export default {
   async fetch(request,env,ctx){
     const url=new URL(request.url),send=res=>cors(res,request);
+    let stage="routing";
     try {
       if(request.method==="OPTIONS")return send(new Response(null,{status:204}));
       if(request.method!=="GET")return send(json({error:"Method not allowed"},405));
@@ -117,13 +157,15 @@ export default {
         if(url.searchParams.get("debug")==="1")return send(json({model:MODEL,steps:STEPS,room:s.room,prompt:buildPrompt(s)}));
         return send(new Response(null,{status:302,headers:{Location:canonical(url,s),"Cache-Control":"no-store"}}));
       }
-      const match=/^\/schnell\/schnell-test-1\/([a-z]+)$/.exec(url.pathname);
+      const match=/^\/schnell\/schnell-test-2\/([a-z]+)$/.exec(url.pathname);
       const s=match&&scene(match[1],state);
       if(!s)return send(json({error:"Not found"},404));
       const address=canonical(url,s);
       if(url.href!==address)return send(new Response(null,{status:302,headers:{Location:address,"Cache-Control":"no-store"}}));
       const key=new Request(address);
-      const cached=await caches.default.match(key);
+      stage="cache-read";
+      let cached;
+      try{cached=await caches.default.match(key);}catch(err){console.warn("Cache read failed",err);}
       if(cached){
         const headers=new Headers(cached.headers);
         headers.set("X-Gothic-Cache","HIT");
@@ -134,19 +176,22 @@ export default {
       const prompt=buildPrompt(s);
       if(prompt.length>2048)return send(json({error:"Prompt exceeds Schnell limit"},400));
       const begin=Date.now();
+      stage="inference";
       const result=await env.AI.run(MODEL,{prompt,steps:STEPS});
       const elapsed=Date.now()-begin;
-      const bytes=decodeImage(result);
+      stage="decode";
+      const {bytes,type}=await decodeImage(result);
+      stage="response";
       console.log(JSON.stringify({model:MODEL,room:s.room,state:s.state,inferenceMs:elapsed,bytes:bytes.length}));
-      const response=new Response(bytes,{headers:{"Content-Type":"image/jpeg","Cache-Control":"public, max-age=86400","X-Gothic-Model":MODEL}});
-      ctx.waitUntil(caches.default.put(key,response.clone()).catch(err=>console.warn("Cache put failed",err)));
+      const response=new Response(bytes,{headers:{"Content-Type":type,"Cache-Control":"public, max-age=86400","X-Gothic-Model":MODEL}});
+      try{ctx.waitUntil(caches.default.put(key,response.clone()).catch(err=>console.warn("Cache put failed",err)));}catch(err){console.warn("Cache scheduling failed",err);}
       const headers=new Headers(response.headers);
       headers.set("Server-Timing","ai;dur="+elapsed);
       headers.set("X-Gothic-Cache","MISS");
       return send(new Response(response.body,{headers}));
     }catch(err){
-      console.error("Schnell test failed",err);
-      return send(json({error:"Schnell image generation failed; check Worker logs"},503));
+      console.error("Schnell test failed",stage,err);
+      return send(json(diagnostic(err,stage),503));
     }
   }
 };
