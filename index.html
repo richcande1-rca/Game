@@ -231,6 +231,19 @@ transform: scale(0.985);
 transition: opacity 650ms ease, transform 650ms ease;
 will-change: opacity, transform;
 }
+/* Local candlelight: no image generation or image URL change. */
+.frame-wrap.candle-lit #sceneImage{
+filter: contrast(1.03) saturate(1.1) sepia(0.22) brightness(1.12);
+animation: gothic-candle 3.7s ease-in-out infinite alternate;
+}
+@keyframes gothic-candle {
+  0%, 100% { filter: contrast(1.03) saturate(1.1) sepia(0.22) brightness(1.12); }
+  24%, 65% { filter: contrast(1.03) saturate(1.12) sepia(0.26) brightness(1.17); }
+  42% { filter: contrast(1.03) saturate(1.08) sepia(0.18) brightness(1.09); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .frame-wrap.candle-lit #sceneImage { animation: none; }
+}
 #sceneImage[hidden], .scene-image-status[hidden] { display: none; }
 .scene-image-status { padding: 12px; text-align: center; color: #bdbdbd; font-size: 14px; }
 #sceneImage.is-loaded{
@@ -563,7 +576,7 @@ Music: Off
 <source src="assets/bgm.mp3" type="audio/mpeg" />
 </audio>
 
-<span class="sub" id="clientBuild">Build 1.0.4</span>
+<span class="sub" id="clientBuild">Build 1.0.5</span>
 <span class="sub">
 Keys: <span class="kbd">1–9</span> choose • <span class="kbd">Enter</span> first •
 <span class="kbd">I</span> inventory • <span class="kbd">C</span> chronicle •
@@ -579,7 +592,7 @@ Keys: <span class="kbd">1–9</span> choose • <span class="kbd">Enter</span> f
 </main>
 </div>
 
-<script src="game.js?v=1.0.4" defer></script>
+<script src="game.js?v=1.0.5" defer></script>
 
 <!-- Scroll indicator controller (safe, tiny, does not touch your game logic) -->
 <script>
