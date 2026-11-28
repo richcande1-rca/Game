@@ -12,7 +12,7 @@ const SAVE_KEY    = "gothicChronicle.save.v1";
 const OVERLAY_KEY = "gothicChronicle.overlay.v1";
 
 // ====== CONFIG ======
-const CLIENT_BUILD = "1.0.2";
+const CLIENT_BUILD = "1.0.3";
 const AUTO_NARRATOR = true;
 const AUTO_IMAGES   = true;
 
@@ -757,20 +757,15 @@ return img;
 function imageUrlForRoom(roomId) {
 if (!CF_IMAGE_BASE) return "";
 
-const flags = Object.keys(STATE.flags)
-.filter(k => STATE.flags[k])
-.sort()
-.join(",");
+// Only changes visible in the original Worker prompts affect scene identity.
+const flags = [];
+if (hasFlag("candle_lit")) flags.push("candle_lit");
+if (roomId === "courtyard" && hasFlag("courtyard_ghost_seen")) flags.push("courtyard_ghost_seen");
+if (roomId === "kitchen" && hasFlag("butcher_seen")) flags.push("butcher_seen");
 
-const miles = Object.keys(STATE.milestones)
-.filter(k => STATE.milestones[k])
-.sort()
-.join(",");
-
-const IMAGE_PROMPT_VERSION = 42; // bump this whenever prompt logic changes
-
-
-const stateSig = `f:${flags}|m:${miles}`;
+// Keep the deployed Worker protocol and prompt version unchanged.
+const IMAGE_PROMPT_VERSION = 42;
+const stateSig = `f:${flags.sort().join(",")}|m:`;
 return `${CF_IMAGE_BASE}?room=${encodeURIComponent(roomId)}&seed=${encodeURIComponent(roomId)}&state=${encodeURIComponent(stateSig)}&v=${IMAGE_PROMPT_VERSION}`;
 }
 
