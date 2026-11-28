@@ -12,7 +12,7 @@ const SAVE_KEY    = "gothicChronicle.save.v1";
 const OVERLAY_KEY = "gothicChronicle.overlay.v1";
 
 // ====== CONFIG ======
-const CLIENT_BUILD = "1.0.3";
+const CLIENT_BUILD = "1.0.4";
 const AUTO_NARRATOR = true;
 const AUTO_IMAGES   = true;
 
@@ -763,8 +763,8 @@ if (hasFlag("candle_lit")) flags.push("candle_lit");
 if (roomId === "courtyard" && hasFlag("courtyard_ghost_seen")) flags.push("courtyard_ghost_seen");
 if (roomId === "kitchen" && hasFlag("butcher_seen")) flags.push("butcher_seen");
 
-// Keep the deployed Worker protocol and prompt version unchanged.
-const IMAGE_PROMPT_VERSION = 42;
+// Bypass old Phoenix browser redirects for the Schnell model test.
+const IMAGE_PROMPT_VERSION = 43;
 const stateSig = `f:${flags.sort().join(",")}|m:`;
 return `${CF_IMAGE_BASE}?room=${encodeURIComponent(roomId)}&seed=${encodeURIComponent(roomId)}&state=${encodeURIComponent(stateSig)}&v=${IMAGE_PROMPT_VERSION}`;
 }
