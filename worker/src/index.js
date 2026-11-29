@@ -3,6 +3,9 @@
 const MODEL = "@cf/black-forest-labs/flux-1-schnell";
 const STEPS = 4;
 const VERSION = "schnell-art-1";
+// Revise only the nursery: all other canonical URLs and SQLite keys stay identical.
+const NURSERY_VERSION = "schnell-art-2";
+function artVersion(room){return room==="nursery"?NURSERY_VERSION:VERSION;}
 const DAILY_LIMIT = 24;
 const MAX_IMAGE_BYTES = 1800000;
 const ROOMS = new Set(["gate","wallpath","servicedoor","kitchen","courtyard","foyer","library","sealedpassage","chapel","gallery","upperlanding","masterbed","nursery","crypt","cellar"]);
@@ -14,6 +17,7 @@ function scene(room,state="") {
 }
 function buildPrompt(s){
   const room=s.room,st={flags:new Set(s.flags)};
+  if(room==="nursery")return "Ultra realistic cinematic gothic horror, abandoned late-Victorian children's nursery inside a country estate. Wide interior view from the doorway. An empty carved wooden rocking cradle with aged white linen is the clear central subject, fully visible on a worn wooden floor. Dusty porcelain dolls and a small wooden rocking horse and blocks are carefully arranged around the cradle. A little closed dark wooden coffin-shaped music box rests on a low side table. Faded floral wallpaper, peeling plaster, heavy old curtains, antique wooden furniture. Soft cold moonlight from a tall curtained window reveals recognizable furniture and toys, subtle deep shadows, extremely light dust haze only. The room is eerie but readable. No people, no electric lighting, no modern objects, no text or watermark.";
         const roomKey = room.toLowerCase();
         const isCourtyard = roomKey.includes('courtyard');
 
@@ -101,7 +105,7 @@ function buildPrompt(s){
   return prompt;
 }
 function canonical(url,s) {
-  return url.origin+"/schnell/"+VERSION+"/"+s.room+"?state="+encodeURIComponent(s.state);
+  return url.origin+"/schnell/"+artVersion(s.room)+"/"+s.room+"?state="+encodeURIComponent(s.state);
 }
 async function decodeImage(result){
   let value=result?.image ?? result?.result?.image ?? result;
@@ -170,7 +174,7 @@ function reserve(storage,day,key){
     return "reserved";
   });
 }
-function artKey(s){return VERSION+"/"+s.room+"/"+s.state;}
+function artKey(s){return artVersion(s.room)+"/"+s.room+"/"+s.state;}
 function imageResponse(row,source,elapsed){
   const headers=new Headers({"Content-Type":row.type,"Cache-Control":"public, max-age=31536000, immutable","X-Gothic-Cache":source,"X-Gothic-Model":MODEL,"X-Content-Type-Options":"nosniff"});
   if(elapsed!==undefined)headers.set("Server-Timing","ai;dur="+elapsed);
@@ -187,9 +191,9 @@ export class GothicArt {
   read(key){return this.storage.sql.exec("SELECT type, bytes FROM art WHERE key = ?",key).toArray()[0];}
   async fetch(request){
     const url=new URL(request.url);
-    const match=/^\/schnell\/schnell-art-1\/([a-z]+)$/.exec(url.pathname);
-    const s=match&&scene(match[1],url.searchParams.get("state")||"");
-    if(!s||request.method!=="GET")return json({error:"Invalid scene"},400);
+    const match=/^\/schnell\/(schnell-art-[12])\/([a-z]+)$/.exec(url.pathname);
+    const s=match&&scene(match[2],url.searchParams.get("state")||"");
+    if(!s||match[1]!==artVersion(s.room)||request.method!=="GET")return json({error:"Invalid scene"},400);
     const key=artKey(s);
     let stage="storage";
     try{
@@ -236,7 +240,7 @@ export default {
     try{
       if(request.method==="OPTIONS")return send(new Response(null,{status:204}));
       if(request.method!=="GET")return send(json({error:"Method not allowed"},405));
-      if(url.pathname==="/health")return send(json({ok:true,build:VERSION,model:MODEL,steps:STEPS,aiBound:!!env.AI,storageBound:!!env.GOTHIC_ART,generationEnabled:env.ENABLE_LIVE_IMAGES==="true",dailyLimit:DAILY_LIMIT,sceneVariants:21}));
+      if(url.pathname==="/health")return send(json({ok:true,build:VERSION,model:MODEL,steps:STEPS,aiBound:!!env.AI,storageBound:!!env.GOTHIC_ART,generationEnabled:env.ENABLE_LIVE_IMAGES==="true",dailyLimit:DAILY_LIMIT,sceneVariants:21,nurseryArtRevision:2}));
       if(url.pathname==="/")return send(json({service:"Gothic persistent art",model:MODEL}));
       const state=url.searchParams.get("state")||"";
       if(url.pathname==="/image"||url.pathname.startsWith("/api/image/")){
@@ -246,7 +250,7 @@ export default {
         return send(new Response(null,{status:302,headers:{Location:canonical(url,s),"Cache-Control":"no-store"}}));
       }
       // Accept old Schnell redirects, but always canonicalize the image identity.
-      const match=/^\/schnell\/(?:schnell-test-[12]|schnell-art-1)\/([a-z]+)$/.exec(url.pathname);
+      const match=/^\/schnell\/(?:schnell-test-[12]|schnell-art-[12])\/([a-z]+)$/.exec(url.pathname);
       const s=match&&scene(match[1],state);
       if(!s)return send(json({error:"Not found"},404));
       const address=canonical(url,s);
