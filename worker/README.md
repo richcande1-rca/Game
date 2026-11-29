@@ -1,23 +1,28 @@
-# Gothic Chronicle Image Worker — 1.1.0
+# Gothic Chronicle artwork service — schnell-art-1
 
-Canonical source: the Game repository, worker/ directory. The separate legacy repository is not updated.
+No R2, billing upgrade, or API token is required. SQLite-backed Durable Objects are included on Workers Free. The current experiment at experiments/schnell.js is historical, not the deployment source.
 
-## One-time Cloudflare setup
+## Deploy to the existing Worker
 
-1. Enable R2 only if you accept its usage-based billing terms; Standard storage has a free allocation, not an unlimited free plan. Create a private Standard bucket named `gothic-chronicle-art`. Do not set an expiration lifecycle on `art/` or current quota keys.
-2. Bind the bucket to the existing `gothic-chronicle-images` Worker as `SCENE_ART`. Keep the existing AI binding named `AI`.
-3. Deploy **worker/src/index.js** to that same Worker. The checked-in Wrangler config declares both bindings and defaults `ENABLE_LIVE_IMAGES` to `false`. For CLI deployment from this directory, run `npm install`, then `npx wrangler deploy`. For dashboard deployment, configure bindings and variables in the dashboard and paste the source.
-4. Check `/health` for build 1.1.0, storageBound and aiBound. Debug requests to `/image?room=gate&debug=1` do not consume AI.
-5. To populate missing artwork automatically, set `ENABLE_LIVE_IMAGES` to the literal text `true` after verifying available account AI quota. Do not redeploy the legacy Worker. The checked-in config resets generation to false on CLI deployment; explicitly opt in after each deploy if needed.
+The frontend is build 1.0.5. The Worker now needs one SQLite Durable Object class and binding; dashboard paste alone does not create the class migration. From a local checkout of this repository:
 
-Existing browser client 1.0.3 remains compatible. No frontend update required for this deployment. Old cached browser images may persist until refreshed.
+```sh
+cd worker
+npm install
+npx wrangler login
+npx wrangler deploy
+```
 
-## Persistence and limits
+Select the existing Cloudflare account. The config targets gothic-chronicle-images and declares AI, GOTHIC_ART, the first SQLite migration and ENABLE_LIVE_IMAGES. Verify the deployment target before accepting any CLI prompt. Do not upgrade the account or enable R2. The free-plan AI quota still applies; this deployment does not reset it.
 
-- 34 allowed scene identities (15 rooms × two lighting states, plus ghost/butcher variants). The first valid image saved at each R2 key wins. Stored scenes are never overwritten by gameplay.
-- Only new /scene/v1/ URLs may be cached by the new Worker; they correspond to images actually stored in R2. Old canonical v42 edge images are imported opportunistically without inference. Old caches are not guaranteed to exist.
-- At most two AI attempts per UTC day across all Worker instances sharing the bucket, with a per-scene daily reservation. Attempts consume the slot even if AI or storage fails. Conditional writes prevent duplicate reservations. After a quota miss or failed generation, retry on a later UTC day; already-stored art remains available.
-- This is a request cap for this Worker, not an account-wide neuron guarantee. Generation is fixed to Phoenix 1024x1024, 25 steps. R2 reads/writes and other AI applications have separate usage. Do not delete the day's reservation keys.
-- Storage is shared by all players. A cold bucket needs to be populated over multiple days unless existing edge artwork can be rescued. Missing art returns a non-cacheable error and the client remains playable.
-- Lighting and character variants are independently generated and may have different compositions. A future layered renderer can replace those variants with a fixed background and local overlays.
-- No live Cloudflare operations or account configuration performed by this repository change.
+Open https://gothic-chronicle-images.rich-gothic.workers.dev/health and confirm build schnell-art-1, storageBound true, aiBound true, generationEnabled true. Health and debug make no inference calls. Then open the game. If switching back, use the previously deployed Worker version; do not delete the Durable Object namespace if you want to preserve artwork.
+
+## Image budget and behavior
+
+- 15 rooms plus the ghost and butcher scene variants: 17 total. Candlelight is rendered locally; original non-candle prompts are unchanged.
+- A single SQLite Durable Object persists the first successful image for each scene, up to 1.8 MB per image. No cache eviction can force regeneration of stored artwork. Existing legacy edge art is not imported; the new namespace starts empty.
+- The browser retains in-flight fetches and successful image blobs for the session, even when the player changes rooms. No speculative prefetch or automatic retry loop.
+- A synchronous reservation transaction and durable storage sync precede every AI call: at most 24 attempts per UTC day, at most one attempt per canonical scene per day. Failed or interrupted attempts count. Concurrent callers receive 429 rather than starting duplicate inference; revisit later to retrieve a successful stored result. Failed scene attempts may retry next UTC day.
+- Only successful persistent artwork is edge cached. Missing storage fails closed. Set ENABLE_LIVE_IMAGES=false to serve stored art only.
+- The limit is for this Worker, not an account-wide dollar cap. It does not authenticate callers or constrain unrelated workloads. Remain on the free plan if zero charges are required.
+- Original Phoenix and Schnell test builds are not intended for new deployments.

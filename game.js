@@ -12,7 +12,7 @@ const SAVE_KEY    = "gothicChronicle.save.v1";
 const OVERLAY_KEY = "gothicChronicle.overlay.v1";
 
 // ====== CONFIG ======
-const CLIENT_BUILD = "1.0.4";
+const CLIENT_BUILD = "1.0.5";
 const AUTO_NARRATOR = true;
 const AUTO_IMAGES   = true;
 
@@ -757,16 +757,54 @@ return img;
 function imageUrlForRoom(roomId) {
 if (!CF_IMAGE_BASE) return "";
 
-// Only changes visible in the original Worker prompts affect scene identity.
+// Candlelight is a local rendering effect, not a separate illustration.
 const flags = [];
-if (hasFlag("candle_lit")) flags.push("candle_lit");
 if (roomId === "courtyard" && hasFlag("courtyard_ghost_seen")) flags.push("courtyard_ghost_seen");
 if (roomId === "kitchen" && hasFlag("butcher_seen")) flags.push("butcher_seen");
 
-// Bypass old Phoenix browser redirects for the Schnell model test.
-const IMAGE_PROMPT_VERSION = 43;
+// Stable scene identity for the persistent Schnell artwork service.
+const IMAGE_PROMPT_VERSION = 44;
 const stateSig = `f:${flags.sort().join(",")}|m:`;
 return `${CF_IMAGE_BASE}?room=${encodeURIComponent(roomId)}&seed=${encodeURIComponent(roomId)}&state=${encodeURIComponent(stateSig)}&v=${IMAGE_PROMPT_VERSION}`;
+}
+
+// Retain each scene fetch and its resulting blob for this browser session.
+// A room change does not cancel an inference or start a duplicate request on return.
+const sceneAssets = new Map();
+let activeSceneRequest = "";
+function getSceneAsset(url) {
+  if (sceneAssets.has(url)) return sceneAssets.get(url);
+  const pending = fetch(url, {mode:"cors"}).then(async response => {
+    if (!response.ok) throw Error("Illustration HTTP " + response.status);
+    const blob = await response.blob();
+    if (!blob.type.startsWith("image/") || !blob.size) throw Error("Invalid illustration");
+    return URL.createObjectURL(blob);
+  }).catch(err => {
+    sceneAssets.delete(url);
+    throw err;
+  });
+  sceneAssets.set(url, pending);
+  return pending;
+}
+
+function displaySceneAsset(img, url) {
+  if (activeSceneRequest === url) return;
+  activeSceneRequest = url;
+  img.hidden = true;
+  img.classList.remove("is-loaded");
+  img.removeAttribute("src");
+  const status = document.getElementById("sceneImageStatus");
+  if (status) { status.hidden = false; status.textContent = "Illustrating the scene…"; }
+  getSceneAsset(url).then(src => {
+    if (activeSceneRequest === url) img.src = src;
+  }).catch(err => {
+    if (activeSceneRequest !== url) return;
+    if (status) {
+      status.hidden = false;
+      status.textContent = "Illustration unavailable. The adventure continues.";
+    }
+    console.warn("Gothic illustration", err);
+  });
 }
 
 /* ---------------------------
@@ -1037,13 +1075,9 @@ const img = ensureSceneImageElement();
 if (img) {
 const url = imageUrlForRoom(STATE.roomId);
 if (url) {
-if (img.getAttribute("src") !== url) {
-  img.hidden = true;
-  img.classList.remove("is-loaded");
-  const status = document.getElementById("sceneImageStatus");
-  if (status) { status.hidden = false; status.textContent = "Illustrating the scene…"; }
-  img.src = url;
-}
+const frame = document.getElementById("sceneImageFrame");
+if (frame) frame.classList.toggle("candle-lit", hasFlag("candle_lit"));
+displaySceneAsset(img, url);
 } else {
 img.style.display = "none";
 }

@@ -12,13 +12,23 @@
   "ai": {
     "binding": "AI"
   },
-  "r2_buckets": [
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "GOTHIC_ART",
+        "class_name": "GothicArt"
+      }
+    ]
+  },
+  "migrations": [
     {
-      "binding": "SCENE_ART",
-      "bucket_name": "gothic-chronicle-art"
+      "tag": "gothic-art-v1",
+      "new_sqlite_classes": [
+        "GothicArt"
+      ]
     }
   ],
   "vars": {
-    "ENABLE_LIVE_IMAGES": "false"
+    "ENABLE_LIVE_IMAGES": "true"
   }
 }
