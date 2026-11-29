@@ -12,7 +12,7 @@ const SAVE_KEY    = "gothicChronicle.save.v1";
 const OVERLAY_KEY = "gothicChronicle.overlay.v1";
 
 // ====== CONFIG ======
-const CLIENT_BUILD = "1.0.7";
+const CLIENT_BUILD = "1.0.8";
 const AUTO_NARRATOR = true;
 const AUTO_IMAGES   = true;
 
@@ -323,6 +323,64 @@ try { localStorage.removeItem(OVERLAY_KEY); } catch (err) { console.warn(err); }
 /* ---------------------------
 CUTSCENE (mini overlay)
 ---------------------------- */
+// A short, locally synthesized spectral scream. No network or AI request.
+async function playGhostScream() {
+  let ctx;
+  try {
+    // Respect existing audio preferences, including Music Off and zero volume.
+    if (localStorage.getItem("gothicChronicle.bgm.v1") === "0") return;
+    const raw = Number(document.getElementById("bgmVol")?.value ?? 45);
+    const volume = Math.max(0, Math.min(100, Number.isFinite(raw) ? raw : 45)) / 100;
+    if (volume === 0) return;
+    const Audio = window.AudioContext || window.webkitAudioContext;
+    if (!Audio) return;
+    ctx = new Audio();
+    const rate = ctx.sampleRate;
+    const length = Math.ceil(rate * 1.85);
+    const buffer = ctx.createBuffer(1, length, rate);
+    const samples = buffer.getChannelData(0);
+    let phase = 0, seed = 8241, low = 0, previous = 0;
+    for (let i = 0; i < length; i++) {
+      const t = i / rate;
+      const f = 470 + 230 * Math.exp(-Math.pow((t - .25) / .23, 2))
+        - 125 * t + 34 * Math.sin(2 * Math.PI * 7.3 * t)
+        + 12 * Math.sin(2 * Math.PI * 29 * t);
+      phase += 2 * Math.PI * Math.max(160, f) / rate;
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      const noise = seed / 2147483648 - 1;
+      low += .19 * (noise - low);
+      const rough = low - previous;
+      previous = low;
+      // Formants and irregular glottal harmonics create a shrill, vocal-like wail.
+      let voice = 0;
+      for (let n = 1; n <= 9; n++) {
+        const hz = n * f;
+        const weight = .26 / n + .68 * Math.exp(-Math.pow((hz - 1050) / 430, 2))
+          + .47 * Math.exp(-Math.pow((hz - 2450) / 590, 2));
+        voice += weight * Math.sin(n * phase + .15 * Math.sin(2 * Math.PI * 43 * t) * n);
+      }
+      const envelope = Math.min(1, t / .035) * Math.exp(-2.25 * t) *
+        Math.max(0, Math.min(1, (1.28 - t) / .34));
+      const dry = .27 * envelope * Math.tanh(voice + rough * 4);
+      const echo = (i >= Math.round(rate * .105) ? .22 * samples[i - Math.round(rate * .105)] : 0)
+        + (i >= Math.round(rate * .237) ? .17 * samples[i - Math.round(rate * .237)] : 0);
+      samples[i] = Math.max(-.65, Math.min(.65, dry + echo));
+    }
+    const source = ctx.createBufferSource();
+    const gain = ctx.createGain();
+    source.buffer = buffer;
+    gain.gain.value = volume * .7;
+    source.connect(gain);
+    gain.connect(ctx.destination);
+    source.onended = () => { ctx.close().catch(() => {}); };
+    await ctx.resume();
+    source.start();
+  } catch {
+    // Audio must never interrupt the apparition, save or gameplay.
+    if (ctx) { try { await ctx.close(); } catch {} }
+  }
+}
+
 function playCutscene(sceneText, continueLabel = "Continue…") {
 OVERLAY = {
 sceneText: sceneText,
@@ -951,6 +1009,7 @@ addChron(`Turn ${STATE.turn}: Took ${WORLD.items[itemId]?.name || itemId}.`);
 // ✅ Courtyard ghost appears AFTER taking the brass key (not on arrival)
 if (STATE.roomId === "courtyard" && itemId === "brass_key" && !hasFlag("courtyard_ghost_seen")) {
 setFlag("courtyard_ghost_seen", true);
+void playGhostScream();
 
 emitImageTrigger(
 "Courtyard Apparition",
