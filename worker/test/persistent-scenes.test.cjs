@@ -173,3 +173,31 @@ test("physical transitions have distinct permanent keys and reuse existing art",
     assert.equal(h.calls,before+2);
   }
 });
+
+test("nursery revision uses its own permanent cache identity without touching other artwork",async()=>{
+  const h=harness();
+  const old="schnell-art-1/nursery/f:|m:";
+  const current="schnell-art-2/nursery/f:|m:";
+  h.art.set(old,{type:"image/jpeg",bytes:new Uint8Array([255,216,255,1,217]).buffer});
+  const debug=await h.get("/image?room=nursery&debug=1");
+  const prompt=(await debug.json()).prompt;
+  for(const detail of ["rocking cradle","porcelain dolls","coffin-shaped music box","Victorian","light dust haze"])assert.ok(prompt.includes(detail));
+  const legacy=await h.get("/schnell/schnell-art-1/nursery?state=f%3A%7Cm%3A");
+  assert.equal(legacy.status,302);
+  assert.match(legacy.headers.get("location"),/\/schnell\/schnell-art-2\/nursery\?/);
+  assert.equal(h.calls,0);
+  assert.equal(h.module.artKey(h.module.scene("nursery","f:candle_lit")),current);
+  assert.equal((await h.sceneRequest("nursery")).headers.get("x-gothic-cache"),"GENERATED");
+  assert.equal((await h.sceneRequest("nursery","f:candle_lit")).headers.get("x-gothic-cache"),"EDGE");
+  h.edge.clear();h.restart();
+  assert.equal((await h.sceneRequest("nursery")).headers.get("x-gothic-cache"),"STORED");
+  assert.equal(h.calls,1);
+  assert.equal(h.art.size,2);
+  assert.deepEqual(new Uint8Array(h.art.get(old).bytes),new Uint8Array([255,216,255,1,217]));
+  assert.ok(h.art.has(current));
+  const other=await h.get("/schnell/schnell-art-2/gate");
+  assert.equal(other.status,302);
+  assert.match(other.headers.get("location"),/\/schnell\/schnell-art-1\/gate\?/);
+  assert.equal(h.calls,1);
+  assert.equal((await (await h.get("/health")).json()).nurseryArtRevision,2);
+});
