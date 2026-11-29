@@ -12,7 +12,7 @@ const SAVE_KEY    = "gothicChronicle.save.v1";
 const OVERLAY_KEY = "gothicChronicle.overlay.v1";
 
 // ====== CONFIG ======
-const CLIENT_BUILD = "1.0.8";
+const CLIENT_BUILD = "1.0.9";
 const AUTO_NARRATOR = true;
 const AUTO_IMAGES   = true;
 
@@ -377,6 +377,65 @@ async function playGhostScream() {
     source.start();
   } catch {
     // Audio must never interrupt the apparition, save or gameplay.
+    if (ctx) { try { await ctx.close(); } catch {} }
+  }
+}
+
+// Crowe's low, breathy chuckle: four irregular voiced pulses and a stone-room tail.
+async function playButcherLaugh() {
+  let ctx;
+  try {
+    if (localStorage.getItem("gothicChronicle.bgm.v1") === "0") return;
+    const raw = Number(document.getElementById("bgmVol")?.value ?? 45);
+    const volume = Math.max(0, Math.min(100, Number.isFinite(raw) ? raw : 45)) / 100;
+    if (!volume) return;
+    const Audio = window.AudioContext || window.webkitAudioContext;
+    if (!Audio) return;
+    ctx = new Audio();
+    const rate = ctx.sampleRate;
+    const buffer = ctx.createBuffer(1, Math.ceil(rate * 3.6), rate);
+    const samples = buffer.getChannelData(0);
+    const pulses = [[0,.48,89,.65],[.62,.38,83,.9],[1.15,.46,80,1],[1.76,.82,74,.84]];
+    const delays = [[Math.round(rate*.086),.16],[Math.round(rate*.192),.14],[Math.round(rate*.337),.09]];
+    let phase = 0, seed = 773, breath = 0, previous = 0;
+    for (let i = 0; i < samples.length; i++) {
+      const t = i / rate;
+      let envelope = 0, f = 72;
+      for (const [start, duration, pitch, strength] of pulses) {
+        const u = (t - start) / duration;
+        if (u >= 0 && u < 1) {
+          envelope = strength * Math.min(1,u/.16) * Math.pow(1-u,.8);
+          f = pitch + 9*Math.sin(Math.PI*u) - 13*u + 2.8*Math.sin(2*Math.PI*13*t);
+          break;
+        }
+      }
+      phase += 2*Math.PI*f/rate;
+      seed = (Math.imul(seed,1664525)+1013904223) >>> 0;
+      breath += .095*(seed/2147483648-1-breath);
+      const rasp = breath-previous;
+      previous = breath;
+      let voice = .32*Math.sin(phase*.5)+.64*Math.sin(phase);
+      for (let n=2; n<=20; n++) {
+        const hz = n*f;
+        const weight = .52/n + .38*Math.exp(-Math.pow((hz-360)/160,2))
+          + .17*Math.exp(-Math.pow((hz-850)/220,2));
+        voice += weight*Math.sin(n*phase+.08*n*Math.sin(2*Math.PI*31*t));
+      }
+      const dry = .34*envelope*Math.tanh(voice + 2.6*rasp);
+      let echo = 0;
+      for (const [delay,weight] of delays) if (i>=delay) echo += weight*samples[i-delay];
+      samples[i] = Math.max(-.65,Math.min(.65,dry+echo));
+    }
+    const source = ctx.createBufferSource();
+    const gain = ctx.createGain();
+    source.buffer = buffer;
+    gain.gain.value = volume*.8;
+    source.connect(gain);
+    gain.connect(ctx.destination);
+    source.onended = () => { ctx.close().catch(() => {}); };
+    await ctx.resume();
+    source.start();
+  } catch {
     if (ctx) { try { await ctx.close(); } catch {} }
   }
 }
@@ -1027,6 +1086,7 @@ playCutscene(
 // ✅ Kitchen butcher appears AFTER taking the matchbook
 if (STATE.roomId === "kitchen" && itemId === "matchbook" && !hasFlag("butcher_seen")) {
 setFlag("butcher_seen", true);
+void playButcherLaugh();
 
 emitImageTrigger(
 "Butcher Crowe",
