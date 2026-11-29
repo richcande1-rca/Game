@@ -12,7 +12,7 @@ const SAVE_KEY    = "gothicChronicle.save.v1";
 const OVERLAY_KEY = "gothicChronicle.overlay.v1";
 
 // ====== CONFIG ======
-const CLIENT_BUILD = "1.0.11";
+const CLIENT_BUILD = "1.0.12";
 const AUTO_NARRATOR = true;
 const AUTO_IMAGES   = true;
 
@@ -891,6 +891,72 @@ return prettyChoiceBase(intent);
 /* ---------------------------
 IMAGE: Cloudflare Worker endpoint
 ---------------------------- */
+// Foreground candle: one shared decorative layer, never part of an image request.
+function mountCarriedCandle(frame) {
+  const overlay = document.createElement("div");
+  overlay.className = "carried-candle";
+  overlay.setAttribute("aria-hidden", "true");
+  overlay.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 260" focusable="false">
+    <defs>
+      <linearGradient id="gcWax"><stop stop-color="#756044"/><stop offset=".35" stop-color="#dac59a"/><stop offset=".61" stop-color="#f6e3b8"/><stop offset="1" stop-color="#89704b"/></linearGradient>
+      <linearGradient id="gcSkin" x1=".1" y1="0" x2=".9" y2="1"><stop stop-color="#c39564"/><stop offset=".37" stop-color="#96704d"/><stop offset=".72" stop-color="#594034"/><stop offset="1" stop-color="#291f1d"/></linearGradient>
+      <linearGradient id="gcSleeve" x1="0" x2="1" y1="0" y2=".8"><stop stop-color="#352d2a"/><stop offset=".48" stop-color="#151819"/><stop offset="1" stop-color="#080b0d"/></linearGradient>
+      <linearGradient id="gcFlame" x1="0" y1="1" x2=".1" y2="0"><stop stop-color="#b76a32"/><stop offset=".25" stop-color="#fff7c2"/><stop offset=".64" stop-color="#ffd268"/><stop offset="1" stop-color="#e77e24"/></linearGradient>
+      <radialGradient id="gcHalo"><stop stop-color="#ffcf72" stop-opacity=".52"/><stop offset=".33" stop-color="#fbb44c" stop-opacity=".22"/><stop offset="1" stop-color="#f38b24" stop-opacity="0"/></radialGradient>
+    </defs>
+    <ellipse class="candle-halo" cx="78" cy="49" rx="72" ry="72" fill="url(#gcHalo)"/>
+    <path d="M59 80 Q64 75 94 80 L96 193 Q78 199 58 192Z" fill="url(#gcWax)" stroke="#826747" stroke-width="1.5"/>
+    <ellipse cx="77" cy="80" rx="18" ry="5.5" fill="#ead3a2"/>
+    <path d="M60 82 Q65 95 69 86 L70 116 Q72 124 76 115 L77 88 Q83 94 87 84 L88 133 Q91 143 94 133 L94 82" fill="#ecdbb1" opacity=".84"/>
+    <path d="M76 80 Q77 74 76 69" stroke="#38271d" stroke-width="3" stroke-linecap="round"/>
+    <g class="candle-flame">
+      <path d="M77 72 C59 71 59 58 65 45 C70 34 77 25 76 9 C92 28 98 40 91 56 C88 65 84 70 77 72Z" fill="url(#gcFlame)" opacity=".94"/>
+      <path d="M77 70 C69 67 68 59 72 48 Q79 38 79 30 C88 48 87 63 77 70Z" fill="#fff9ce"/>
+      <path d="M75 70 Q71 64 76 60 Q81 65 81 70Z" fill="#a8b2b8" opacity=".65"/>
+    </g>
+    <path d="M93 209 Q111 213 138 234 L160 248 L160 260 L89 260 L68 227Z" fill="url(#gcSleeve)" stroke="#100e0d" stroke-width="2"/>
+    <path d="M65 215 L91 208 108 226 84 246 65 231Z" fill="#bcb29d" stroke="#61584b" stroke-width="1.3"/>
+    <path d="M66 226 Q53 218 45 199 Q38 181 45 164 Q48 155 57 158 L59 178 Q65 176 72 178 L89 185 Q92 187 96 185 L97 172 Q97 163 103 164 Q112 166 114 180 L112 198 Q109 210 94 220 L84 232Z" fill="url(#gcSkin)" stroke="#473126" stroke-width="1.7"/>
+    <path d="M52 162 Q51 150 60 149 L83 152 Q93 154 92 161 Q90 166 81 166 L63 163 Q58 169 52 165Z" fill="url(#gcSkin)" stroke="#694831" stroke-width="1.3"/>
+    <path d="M49 174 Q49 165 58 165 L83 170 Q91 172 89 179 Q87 184 77 182 L59 178 Q53 182 49 174Z" fill="url(#gcSkin)" stroke="#694831" stroke-width="1.3"/>
+    <path d="M48 187 Q49 179 57 180 L78 186 Q86 189 82 195 Q78 199 69 195 L54 192 Q50 193 48 187Z" fill="url(#gcSkin)" stroke="#694831" stroke-width="1.3"/>
+    <path d="M53 198 Q55 193 62 195 L75 201 Q81 205 76 210 Q72 212 63 207Z" fill="url(#gcSkin)" stroke="#694831" stroke-width="1.3"/>
+    <path d="M99 174 Q94 179 92 192 Q88 199 82 201 M63 217 Q75 223 82 219" fill="none" stroke="#654631" stroke-width="1.5" stroke-linecap="round"/>
+    <path d="M101 232 Q113 244 123 260" fill="none" stroke="#5d5143" stroke-opacity=".5" stroke-width="1.3"/>
+  </svg>`;
+  frame.appendChild(overlay);
+}
+
+let candleFlickerTimer = null;
+let candleFlickerFrame = null;
+function syncCandleFlicker(frame, lit) {
+  if (lit && candleFlickerFrame === frame) return;
+  if (candleFlickerTimer !== null) clearTimeout(candleFlickerTimer);
+  candleFlickerTimer = null;
+  candleFlickerFrame = lit ? frame : null;
+  if (!lit) return;
+  function flicker() {
+    if (candleFlickerFrame !== frame || !frame.isConnected) {
+      if (candleFlickerFrame === frame) {
+        candleFlickerFrame = null;
+        candleFlickerTimer = null;
+      }
+      return;
+    }
+    // Irregular independent gusts, not a repeating sinusoidal lighting wave.
+    const intensity = .76 + Math.random() * .42;
+    const lean = (Math.random() - .5) * 20;
+    frame.style.setProperty("--flame-x", (.83 + Math.random() * .30).toFixed(3));
+    frame.style.setProperty("--flame-y", intensity.toFixed(3));
+    frame.style.setProperty("--flame-lean", lean.toFixed(1) + "deg");
+    frame.style.setProperty("--flame-light", Math.min(1, intensity * .82).toFixed(3));
+    frame.style.setProperty("--flame-glow", (.58 + (intensity - .76) * .85).toFixed(3));
+    frame.style.setProperty("--glow-x", (91 + lean * .13).toFixed(1) + "%");
+    candleFlickerTimer = setTimeout(flicker, 65 + Math.random() * 155);
+  }
+  flicker();
+}
+
 function ensureSceneImageElement() {
 const mount = document.getElementById("sceneImageMount");
 if (!mount) return null;
@@ -935,6 +1001,7 @@ img.onload = () => {
 };
 
 wrap.appendChild(img);
+mountCarriedCandle(wrap);
 }
 
 return img;
@@ -1284,7 +1351,11 @@ if (img) {
 const url = imageUrlForRoom(STATE.roomId);
 if (url) {
 const frame = document.getElementById("sceneImageFrame");
-if (frame) frame.classList.toggle("candle-lit", hasFlag("candle_lit"));
+if (frame) {
+  const lit = hasFlag("candle_lit");
+  frame.classList.toggle("candle-lit", lit);
+  syncCandleFlicker(frame, lit);
+}
 displaySceneAsset(img, url);
 } else {
 img.style.display = "none";
