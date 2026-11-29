@@ -4,7 +4,7 @@ No R2 or API token is required for the artwork architecture. SQLite-backed Durab
 
 ## Deploy to the existing Worker
 
-The frontend is build 1.0.6. The Worker now needs one SQLite Durable Object class and binding; dashboard paste alone does not create the class migration. From a local checkout of this repository:
+The frontend is build 1.0.13. The Worker now needs one SQLite Durable Object class and binding; dashboard paste alone does not create the class migration. From a local checkout of this repository:
 
 ```sh
 cd worker
@@ -15,7 +15,11 @@ npx wrangler deploy
 
 Select the existing Cloudflare account. The config targets gothic-chronicle-images and declares AI, GOTHIC_ART, the first SQLite migration and ENABLE_LIVE_IMAGES. Verify the deployment target before accepting any CLI prompt. No additional plan change or R2 is needed. Existing account billing and AI limits still apply.
 
-Open https://gothic-chronicle-images.rich-gothic.workers.dev/health and confirm build schnell-art-1, storageBound true, aiBound true, generationEnabled true and sceneVariants 21. Health and debug make no inference calls. Then open the game. If switching back, use the previously deployed Worker version; do not delete the Durable Object namespace if you want to preserve artwork.
+Open https://gothic-chronicle-images.rich-gothic.workers.dev/health and confirm build schnell-art-1, storageBound true, aiBound true, generationEnabled true sceneVariants 21 and nurseryArtRevision 2. Health and debug make no inference calls. Then open the game. If switching back, use the previously deployed Worker version; do not delete the Durable Object namespace if you want to preserve artwork.
+
+## Nursery-only art revision
+
+The nursery has a dedicated descriptive prompt and canonical path /schnell/schnell-art-2/nursery. All other rooms continue to use schnell-art-1 with identical prompts and keys. The previous nursery bytes remain in SQLite; they are not deleted. The new nursery uses the same global daily attempt cap and one-attempt-per-scene/day guard. No frontend changes or new migration needed; reload the game to clear its session-level image map after deployment.
 
 ## Image budget and behavior
 
