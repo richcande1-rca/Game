@@ -12,7 +12,7 @@ const SAVE_KEY    = "gothicChronicle.save.v1";
 const OVERLAY_KEY = "gothicChronicle.overlay.v1";
 
 // ====== CONFIG ======
-const CLIENT_BUILD = "1.0.12";
+const CLIENT_BUILD = "1.0.13";
 const AUTO_NARRATOR = true;
 const AUTO_IMAGES   = true;
 
@@ -898,31 +898,17 @@ function mountCarriedCandle(frame) {
   overlay.setAttribute("aria-hidden", "true");
   overlay.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 260" focusable="false">
     <defs>
-      <linearGradient id="gcWax"><stop stop-color="#756044"/><stop offset=".35" stop-color="#dac59a"/><stop offset=".61" stop-color="#f6e3b8"/><stop offset="1" stop-color="#89704b"/></linearGradient>
-      <linearGradient id="gcSkin" x1=".1" y1="0" x2=".9" y2="1"><stop stop-color="#c39564"/><stop offset=".37" stop-color="#96704d"/><stop offset=".72" stop-color="#594034"/><stop offset="1" stop-color="#291f1d"/></linearGradient>
-      <linearGradient id="gcSleeve" x1="0" x2="1" y1="0" y2=".8"><stop stop-color="#352d2a"/><stop offset=".48" stop-color="#151819"/><stop offset="1" stop-color="#080b0d"/></linearGradient>
-      <linearGradient id="gcFlame" x1="0" y1="1" x2=".1" y2="0"><stop stop-color="#b76a32"/><stop offset=".25" stop-color="#fff7c2"/><stop offset=".64" stop-color="#ffd268"/><stop offset="1" stop-color="#e77e24"/></linearGradient>
+            <linearGradient id="gcFlame" x1="0" y1="1" x2=".1" y2="0"><stop stop-color="#b76a32"/><stop offset=".25" stop-color="#fff7c2"/><stop offset=".64" stop-color="#ffd268"/><stop offset="1" stop-color="#e77e24"/></linearGradient>
       <radialGradient id="gcHalo"><stop stop-color="#ffcf72" stop-opacity=".52"/><stop offset=".33" stop-color="#fbb44c" stop-opacity=".22"/><stop offset="1" stop-color="#f38b24" stop-opacity="0"/></radialGradient>
     </defs>
     <ellipse class="candle-halo" cx="78" cy="49" rx="72" ry="72" fill="url(#gcHalo)"/>
-    <path d="M59 80 Q64 75 94 80 L96 193 Q78 199 58 192Z" fill="url(#gcWax)" stroke="#826747" stroke-width="1.5"/>
-    <ellipse cx="77" cy="80" rx="18" ry="5.5" fill="#ead3a2"/>
-    <path d="M60 82 Q65 95 69 86 L70 116 Q72 124 76 115 L77 88 Q83 94 87 84 L88 133 Q91 143 94 133 L94 82" fill="#ecdbb1" opacity=".84"/>
+    <image x="29" y="80" width="112" height="180" preserveAspectRatio="none" href="data:image/webp;base64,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"/>
     <path d="M76 80 Q77 74 76 69" stroke="#38271d" stroke-width="3" stroke-linecap="round"/>
     <g class="candle-flame">
       <path d="M77 72 C59 71 59 58 65 45 C70 34 77 25 76 9 C92 28 98 40 91 56 C88 65 84 70 77 72Z" fill="url(#gcFlame)" opacity=".94"/>
       <path d="M77 70 C69 67 68 59 72 48 Q79 38 79 30 C88 48 87 63 77 70Z" fill="#fff9ce"/>
       <path d="M75 70 Q71 64 76 60 Q81 65 81 70Z" fill="#a8b2b8" opacity=".65"/>
     </g>
-    <path d="M93 209 Q111 213 138 234 L160 248 L160 260 L89 260 L68 227Z" fill="url(#gcSleeve)" stroke="#100e0d" stroke-width="2"/>
-    <path d="M65 215 L91 208 108 226 84 246 65 231Z" fill="#bcb29d" stroke="#61584b" stroke-width="1.3"/>
-    <path d="M66 226 Q53 218 45 199 Q38 181 45 164 Q48 155 57 158 L59 178 Q65 176 72 178 L89 185 Q92 187 96 185 L97 172 Q97 163 103 164 Q112 166 114 180 L112 198 Q109 210 94 220 L84 232Z" fill="url(#gcSkin)" stroke="#473126" stroke-width="1.7"/>
-    <path d="M52 162 Q51 150 60 149 L83 152 Q93 154 92 161 Q90 166 81 166 L63 163 Q58 169 52 165Z" fill="url(#gcSkin)" stroke="#694831" stroke-width="1.3"/>
-    <path d="M49 174 Q49 165 58 165 L83 170 Q91 172 89 179 Q87 184 77 182 L59 178 Q53 182 49 174Z" fill="url(#gcSkin)" stroke="#694831" stroke-width="1.3"/>
-    <path d="M48 187 Q49 179 57 180 L78 186 Q86 189 82 195 Q78 199 69 195 L54 192 Q50 193 48 187Z" fill="url(#gcSkin)" stroke="#694831" stroke-width="1.3"/>
-    <path d="M53 198 Q55 193 62 195 L75 201 Q81 205 76 210 Q72 212 63 207Z" fill="url(#gcSkin)" stroke="#694831" stroke-width="1.3"/>
-    <path d="M99 174 Q94 179 92 192 Q88 199 82 201 M63 217 Q75 223 82 219" fill="none" stroke="#654631" stroke-width="1.5" stroke-linecap="round"/>
-    <path d="M101 232 Q113 244 123 260" fill="none" stroke="#5d5143" stroke-opacity=".5" stroke-width="1.3"/>
   </svg>`;
   frame.appendChild(overlay);
 }
