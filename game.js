@@ -12,7 +12,7 @@ const SAVE_KEY    = "gothicChronicle.save.v1";
 const OVERLAY_KEY = "gothicChronicle.overlay.v1";
 
 // ====== CONFIG ======
-const CLIENT_BUILD = "1.0.5";
+const CLIENT_BUILD = "1.0.6";
 const AUTO_NARRATOR = true;
 const AUTO_IMAGES   = true;
 
