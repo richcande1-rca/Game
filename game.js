@@ -12,7 +12,7 @@ const SAVE_KEY    = "gothicChronicle.save.v1";
 const OVERLAY_KEY = "gothicChronicle.overlay.v1";
 
 // ====== CONFIG ======
-const CLIENT_BUILD = "1.0.6";
+const CLIENT_BUILD = "1.0.7";
 const AUTO_NARRATOR = true;
 const AUTO_IMAGES   = true;
 
@@ -179,6 +179,7 @@ firstVisitMilestone: "m_cellar_first"
 items: {
 old_note: {
 name: "Old Note",
+illustration: { src: "assets/items/old-note.svg", alt: "A torn, aged handwritten note: Do not enter unlit. The house favors the unseen." },
 examine: "The ink has bled, but one line remains: “Do not enter unlit. The house favors the unseen.”"
 },
 brass_key: {
@@ -385,6 +386,25 @@ drawer.style.display = "block";
 drawer.open = true;
 drawerTitle.textContent = title;
 drawerBody.textContent = body;
+}
+
+// Item artwork is a static, shared asset, independent of scene inference.
+function showItemIllustration(itemId) {
+  const item = WORLD.items[itemId];
+  if (!item?.illustration) return false;
+  const dialog = document.getElementById("artifactDialog");
+  const image = document.getElementById("artifactImage");
+  const title = document.getElementById("artifactTitle");
+  const description = document.getElementById("artifactDescription");
+  if (!dialog || typeof dialog.showModal !== "function" || !image || !title || !description) return false;
+  title.textContent = item.name;
+  description.textContent = item.examine;
+  image.alt = item.illustration.alt || item.name;
+  image.hidden = false;
+  image.onerror = () => { image.hidden = true; };
+  image.src = item.illustration.src;
+  if (!dialog.open) dialog.showModal();
+  return true;
 }
 
 function hideDrawer() {
@@ -867,7 +887,9 @@ if (!legal) return;
 intent = legal;
 if (intent.type === "examine") {
   const it = WORLD.items[intent.itemId];
-  showDrawer(it?.name || intent.itemId, it?.examine || "Nothing more yields itself.");
+  if (!showItemIllustration(intent.itemId)) {
+    showDrawer(it?.name || intent.itemId, it?.examine || "Nothing more yields itself.");
+  }
   return;
 }
 if (intent.type === "inventory") {
@@ -920,7 +942,8 @@ const r = room();
 if (intent.type === "take") {
 const itemId = intent.itemId;
 const hereItems = getRoomItemIds(STATE.roomId);
-if (hereItems.includes(itemId)) {
+const acquired = hereItems.includes(itemId);
+if (acquired) {
 markTaken(STATE.roomId, itemId);
 STATE.inventory.push(itemId);
 addChron(`Turn ${STATE.turn}: Took ${WORLD.items[itemId]?.name || itemId}.`);
@@ -964,6 +987,12 @@ addChron(`Turn ${STATE.turn}: Tried to take ${itemId}, but it wasn't there.`);
 }
 saveState();
 render();
+if (acquired && WORLD.items[itemId]?.illustration) {
+  if (!showItemIllustration(itemId)) {
+    const item = WORLD.items[itemId];
+    showDrawer(item.name, item.examine);
+  }
+}
 return;
 }
 
@@ -1127,7 +1156,7 @@ window.addEventListener("keydown", (e) => {
 if (e.repeat) return;
 
 // ✅ ignore unless gameUI is active
-if (!isGameActive() || e.ctrlKey || e.altKey || e.metaKey) return;
+if (!isGameActive() || e.ctrlKey || e.altKey || e.metaKey || document.getElementById("artifactDialog")?.open) return;
 if (e.target?.closest?.("input, textarea, select, button, summary, [contenteditable=true]")) return;
 if (e.key === "Enter") {
   const first = getLegalIntents()[0];
