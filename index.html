@@ -342,6 +342,27 @@ background:#0a0a0a;
 white-space: nowrap;
 }
 
+/* Artifact viewer: room illustration stays in the background. */
+#artifactDialog {
+  color: #e7e0d4;
+  background: #100e0c;
+  border: 1px solid #6b5135;
+  border-radius: 14px;
+  box-shadow: 0 18px 64px #000;
+  box-sizing: border-box;
+  width: min(680px, calc(100vw - 28px));
+  max-height: calc(100dvh - 28px);
+  padding: 16px;
+  overflow: auto;
+}
+#artifactDialog::backdrop { background: rgba(0, 0, 0, .73); }
+#artifactTitle { margin: 0 0 8px; color: #c9a778; font-size: 20px; text-align: center; letter-spacing: .06em; }
+#artifactImage { display: block; width: 100%; max-height: 53dvh; object-fit: contain; margin: 0 auto; }
+#artifactImage[hidden] { display: none; }
+#artifactDescription { margin: 12px 4px; font-size: 16px; line-height: 1.45; text-align: center; }
+#artifactDialog form { display: flex; justify-content: center; margin-top: 12px; }
+#artifactDialog button { min-height: 44px; padding: 8px 26px; }
+
 /* Drawer */
 details#drawer{
 margin-top: 12px;
@@ -576,7 +597,7 @@ Music: Off
 <source src="assets/bgm.mp3" type="audio/mpeg" />
 </audio>
 
-<span class="sub" id="clientBuild">Build 1.0.6</span>
+<span class="sub" id="clientBuild">Build 1.0.7</span>
 <span class="sub">
 Keys: <span class="kbd">1–9</span> choose • <span class="kbd">Enter</span> first •
 <span class="kbd">I</span> inventory • <span class="kbd">C</span> chronicle •
@@ -592,7 +613,16 @@ Keys: <span class="kbd">1–9</span> choose • <span class="kbd">Enter</span> f
 </main>
 </div>
 
-<script src="game.js?v=1.0.6-r2" defer></script>
+<dialog id="artifactDialog" aria-labelledby="artifactTitle" aria-describedby="artifactDescription">
+  <h2 id="artifactTitle"></h2>
+  <img id="artifactImage" alt="" hidden>
+  <p id="artifactDescription"></p>
+  <form method="dialog">
+    <button class="tinybtn" type="submit" autofocus>Return to the estate</button>
+  </form>
+</dialog>
+
+<script src="game.js?v=1.0.7" defer></script>
 
 <!-- Scroll indicator controller (safe, tiny, does not touch your game logic) -->
 <script>
