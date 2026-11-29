@@ -12,7 +12,7 @@ const SAVE_KEY    = "gothicChronicle.save.v1";
 const OVERLAY_KEY = "gothicChronicle.overlay.v1";
 
 // ====== CONFIG ======
-const CLIENT_BUILD = "1.0.10";
+const CLIENT_BUILD = "1.0.11";
 const AUTO_NARRATOR = true;
 const AUTO_IMAGES   = true;
 
@@ -438,6 +438,55 @@ async function playButcherLaugh() {
   } catch {
     if (ctx) { try { await ctx.close(); } catch {} }
   }
+}
+
+// Match scrape, ignition pop and soft flame hiss, entirely local.
+async function playMatchStrike() {
+  let ctx;
+  try {
+    if (localStorage.getItem("gothicChronicle.bgm.v1") === "0") return;
+    const raw = Number(document.getElementById("bgmVol")?.value ?? 45);
+    const volume = Math.max(0, Math.min(100, Number.isFinite(raw) ? raw : 45)) / 100;
+    if (!volume) return;
+    const Audio = window.AudioContext || window.webkitAudioContext;
+    if (!Audio) return;
+    ctx = new Audio();
+    const rate = ctx.sampleRate;
+    const buffer = ctx.createBuffer(1, Math.ceil(rate * 1.35), rate);
+    const samples = buffer.getChannelData(0);
+    let seed = 1507, low = 0, smooth = 0;
+    for (let i = 0; i < samples.length; i++) {
+      const t = i / rate;
+      seed = (Math.imul(seed,1664525)+1013904223) >>> 0;
+      const noise = seed/2147483648-1;
+      low += .24*(noise-low);
+      smooth += .035*(noise-smooth);
+      const grit = noise-low;
+      const scrape = t < .19 ? Math.min(1,t/.012)*Math.pow(Math.max(0,1-t/.19),.6)*( .55+.45*Math.abs(Math.sin(2*Math.PI*47*t))) : 0;
+      const u = t-.19;
+      const pop = u >= 0 ? Math.min(1,u/.004)*Math.exp(-u*31) : 0;
+      const hiss = u >= 0 ? Math.min(1,u/.025)*Math.exp(-u*5.2)*Math.max(0,1-u/1.16) : 0;
+      samples[i] = Math.max(-.6,Math.min(.6,.32*scrape*grit+.37*pop*(low+.45*Math.sin(2*Math.PI*110*u))+.16*hiss*(low-smooth)));
+    }
+    const source = ctx.createBufferSource();
+    const gain = ctx.createGain();
+    source.buffer = buffer;
+    gain.gain.value = volume*.8;
+    source.connect(gain);
+    gain.connect(ctx.destination);
+    source.onended = () => { ctx.close().catch(() => {}); };
+    await ctx.resume();
+    source.start();
+  } catch {
+    if (ctx) { try { await ctx.close(); } catch {} }
+  }
+}
+
+function igniteCandleVisual() {
+  const frame = document.getElementById("sceneImageFrame");
+  if (!frame) return;
+  frame.classList.add("candle-igniting");
+  setTimeout(() => frame.classList.remove("candle-igniting"), 1450);
 }
 
 function playCutscene(sceneText, continueLabel = "Continue…") {
@@ -1174,6 +1223,8 @@ addChron(`Turn ${STATE.turn}: Lit the candle.`);
 emitImageTrigger("Candlelight", "A candle flares to life, casting harsh, honest shadows.");
 saveState();
 render();
+igniteCandleVisual();
+void playMatchStrike();
 return;
 }
 

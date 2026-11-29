@@ -231,18 +231,54 @@ transform: scale(0.985);
 transition: opacity 650ms ease, transform 650ms ease;
 will-change: opacity, transform;
 }
-/* Local candlelight: no image generation or image URL change. */
-.frame-wrap.candle-lit #sceneImage{
-filter: contrast(1.03) saturate(1.1) sepia(0.22) brightness(1.12);
-animation: gothic-candle 3.7s ease-in-out infinite alternate;
+/* Candlelight is local, preserving all cached scene identities. */
+.frame-wrap.candle-lit #sceneImage {
+  filter: contrast(1.04) sepia(.66) saturate(1.48) brightness(1.48);
+  animation: gothic-candle 4.8s ease-in-out infinite;
+}
+.frame-wrap.candle-lit:has(#sceneImage.is-loaded:not([hidden]))::after {
+  background:
+    radial-gradient(ellipse at 46% 76%, rgba(255,177,70,.46), rgba(202,115,30,.14) 38%, transparent 68%),
+    radial-gradient(ellipse at 50% 56%, transparent 28%, rgba(14,6,1,.48) 100%);
+  mix-blend-mode: soft-light;
+  opacity: .88;
+  animation: gothic-candle-shadows 5.7s ease-in-out infinite;
 }
 @keyframes gothic-candle {
-  0%, 100% { filter: contrast(1.03) saturate(1.1) sepia(0.22) brightness(1.12); }
-  24%, 65% { filter: contrast(1.03) saturate(1.12) sepia(0.26) brightness(1.17); }
-  42% { filter: contrast(1.03) saturate(1.08) sepia(0.18) brightness(1.09); }
+  0%,100% { filter: contrast(1.04) sepia(.66) saturate(1.48) brightness(1.48); }
+  18% { filter: contrast(1.05) sepia(.73) saturate(1.55) brightness(1.61); }
+  37% { filter: contrast(1.05) sepia(.59) saturate(1.38) brightness(1.36); }
+  61% { filter: contrast(1.03) sepia(.71) saturate(1.53) brightness(1.56); }
+  82% { filter: contrast(1.06) sepia(.62) saturate(1.42) brightness(1.41); }
+}
+@keyframes gothic-candle-shadows {
+  0%,100% { opacity: .88; transform: translate(0,0); }
+  29% { opacity: .73; transform: translate(2px,-1px); }
+  54% { opacity: .96; transform: translate(-2px,1px); }
+  79% { opacity: .79; transform: translate(1px,0); }
+}
+.frame-wrap.candle-lit.candle-igniting #sceneImage {
+  animation: gothic-ignite 1.4s ease-out both;
+}
+@keyframes gothic-ignite {
+  0% { filter: contrast(1.05) sepia(0) saturate(.95) brightness(1); }
+  13% { filter: contrast(1.04) sepia(.18) saturate(1.05) brightness(1.10); }
+  39% { filter: contrast(1.02) sepia(.82) saturate(1.65) brightness(1.82); }
+  100% { filter: contrast(1.04) sepia(.66) saturate(1.48) brightness(1.48); }
+}
+.frame-wrap.candle-lit.candle-igniting:has(#sceneImage.is-loaded:not([hidden]))::after {
+  animation: gothic-ignite-glow 1.4s ease-out both;
+}
+@keyframes gothic-ignite-glow {
+  0% { opacity: 0; transform: scale(.96); }
+  39% { opacity: 1; transform: scale(1); }
+  100% { opacity: .88; transform: scale(1); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .frame-wrap.candle-lit #sceneImage { animation: none; }
+  .frame-wrap.candle-lit #sceneImage,
+  .frame-wrap.candle-lit.candle-igniting #sceneImage,
+  .frame-wrap.candle-lit:has(#sceneImage.is-loaded:not([hidden]))::after,
+  .frame-wrap.candle-lit.candle-igniting:has(#sceneImage.is-loaded:not([hidden]))::after { animation: none; }
 }
 #sceneImage[hidden], .scene-image-status[hidden] { display: none; }
 .scene-image-status { padding: 12px; text-align: center; color: #bdbdbd; font-size: 14px; }
@@ -597,7 +633,7 @@ Music: Off
 <source src="assets/bgm.mp3" type="audio/mpeg" />
 </audio>
 
-<span class="sub" id="clientBuild">Build 1.0.10</span>
+<span class="sub" id="clientBuild">Build 1.0.11</span>
 <span class="sub">
 Keys: <span class="kbd">1–9</span> choose • <span class="kbd">Enter</span> first •
 <span class="kbd">I</span> inventory • <span class="kbd">C</span> chronicle •
@@ -622,7 +658,7 @@ Keys: <span class="kbd">1–9</span> choose • <span class="kbd">Enter</span> f
   </form>
 </dialog>
 
-<script src="game.js?v=1.0.10" defer></script>
+<script src="game.js?v=1.0.11" defer></script>
 
 <!-- Scroll indicator controller (safe, tiny, does not touch your game logic) -->
 <script>
