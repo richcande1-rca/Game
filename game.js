@@ -761,9 +761,13 @@ if (!CF_IMAGE_BASE) return "";
 const flags = [];
 if (roomId === "courtyard" && hasFlag("courtyard_ghost_seen")) flags.push("courtyard_ghost_seen");
 if (roomId === "kitchen" && hasFlag("butcher_seen")) flags.push("butcher_seen");
+if (roomId === "gate" && hasFlag("gate_unlocked")) flags.push("gate_unlocked");
+if (roomId === "servicedoor" && hasFlag("service_unlocked")) flags.push("service_unlocked");
+if (roomId === "library" && hasFlag("seal_placed")) flags.push("seal_placed");
+if (roomId === "chapel" && hasFlag("crypt_unlocked")) flags.push("crypt_unlocked");
 
 // Stable scene identity for the persistent Schnell artwork service.
-const IMAGE_PROMPT_VERSION = 44;
+const IMAGE_PROMPT_VERSION = 45;
 const stateSig = `f:${flags.sort().join(",")}|m:`;
 return `${CF_IMAGE_BASE}?room=${encodeURIComponent(roomId)}&seed=${encodeURIComponent(roomId)}&state=${encodeURIComponent(stateSig)}&v=${IMAGE_PROMPT_VERSION}`;
 }

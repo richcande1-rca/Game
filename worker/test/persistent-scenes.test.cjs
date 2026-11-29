@@ -61,18 +61,18 @@ function harness(){
   return {get,sceneRequest,env,edge,art,attempts,storage,module,get calls(){return calls;},
     fail(){fail=true;},hold(p){hold=p;},restart(){instance=new module.GothicArt({storage},env);}};
 }
-test("canonical identities: 15 rooms, 2 encounters, no candle or incidental flags",async()=>{
+test("canonical identities: 15 rooms, 2 encounters, 4 physical transitions; no candle or incidental flags",async()=>{
   const h=harness(),ids=new Set();
   for(const room of h.module.ROOMS){
-    for(const state of ["","f:candle_lit","f:courtyard_ghost_seen","f:butcher_seen","f:unrelated|m:note"]){
+    for(const state of ["","f:candle_lit","f:courtyard_ghost_seen","f:butcher_seen","f:gate_unlocked","f:service_unlocked","f:seal_placed","f:crypt_unlocked","f:unrelated|m:note","f:gate_unlocked,service_unlocked,seal_placed,crypt_unlocked,courtyard_ghost_seen,butcher_seen,candle_lit"]){
       const res=await h.get("/image?room="+room+"&state="+encodeURIComponent(state)+"&v=999&seed=random");
       assert.equal(res.status,302);ids.add(res.headers.get("location"));
     }
   }
-  assert.equal(ids.size,17);
+  assert.equal(ids.size,21);
   assert.equal((await h.get("/image?room=unknown")).status,400);
   assert.equal(h.calls,0);
-  for(const room of h.module.ROOMS)for(const state of ["","f:courtyard_ghost_seen,butcher_seen,candle_lit"]){
+  for(const room of h.module.ROOMS)for(const state of ["","f:courtyard_ghost_seen,butcher_seen,candle_lit,gate_unlocked,service_unlocked,seal_placed,crypt_unlocked"]){
     assert.ok(h.module.buildPrompt(h.module.scene(room,state)).length<=2048);
   }
 });
@@ -148,4 +148,28 @@ test("CORS, method checks, canonical legacy redirect and image decoder",async()=
   assert.equal((await h.module.decodeImage({image:jpeg})).type,"image/jpeg");
   await assert.rejects(h.module.decodeImage(new Uint8Array([1,2,3])),/unrecognized image/);
   assert.equal(h.calls,0);
+});
+
+test("physical transitions have distinct permanent keys and reuse existing art",async()=>{
+  const h=harness();
+  for(const [room,flag,description] of [
+    ["gate","gate_unlocked","swung visibly open"],
+    ["servicedoor","service_unlocked","slightly ajar"],
+    ["library","seal_placed","slid aside"],
+    ["chapel","crypt_unlocked","open wooden trapdoor"]
+  ]){
+    const original=h.module.scene(room);
+    const changed=h.module.scene(room,"f:"+flag+",candle_lit|m:unrelated");
+    assert.equal(h.module.artKey(original),"schnell-art-1/"+room+"/f:|m:");
+    assert.equal(h.module.artKey(changed),"schnell-art-1/"+room+"/f:"+flag+"|m:");
+    assert.ok(h.module.buildPrompt(changed).includes(description));
+    const before=h.calls;
+    assert.equal((await h.sceneRequest(room)).status,200);
+    assert.equal((await h.sceneRequest(room,"f:"+flag)).status,200);
+    assert.equal(h.calls,before+2);
+    h.edge.clear();h.restart();
+    assert.equal((await h.sceneRequest(room,"f:"+flag+",candle_lit")).headers.get("x-gothic-cache"),"STORED");
+    assert.equal((await h.sceneRequest(room)).headers.get("x-gothic-cache"),"STORED");
+    assert.equal(h.calls,before+2);
+  }
 });
