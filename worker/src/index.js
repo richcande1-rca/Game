@@ -12,7 +12,7 @@ const ROOMS = new Set(["gate","wallpath","servicedoor","kitchen","courtyard","fo
 function scene(room,state="") {
   if(!ROOMS.has(room))return null;
   const flags=new Set(state.split("|").filter(p=>p.startsWith("f:")).flatMap(p=>p.slice(2).split(",")).map(s=>s.trim()));
-  const selected=[room==="courtyard"&&flags.has("courtyard_ghost_seen")&&"courtyard_ghost_seen",room==="kitchen"&&flags.has("butcher_seen")&&"butcher_seen",room==="gate"&&flags.has("gate_unlocked")&&"gate_unlocked",room==="servicedoor"&&flags.has("service_unlocked")&&"service_unlocked",room==="library"&&flags.has("seal_placed")&&"seal_placed",room==="chapel"&&flags.has("crypt_unlocked")&&"crypt_unlocked"].filter(Boolean).sort();
+  const selected=[room==="courtyard"&&flags.has("courtyard_ghost_seen")&&"courtyard_ghost_seen",room==="kitchen"&&flags.has("butcher_seen")&&"butcher_seen",room==="gate"&&flags.has("gate_unlocked")&&"gate_unlocked",room==="servicedoor"&&flags.has("service_unlocked")&&"service_unlocked",room==="library"&&flags.has("seal_placed")&&"seal_placed",room==="library"&&flags.has("librarian_seen")&&"librarian_seen",room==="chapel"&&flags.has("crypt_unlocked")&&"crypt_unlocked"].filter(Boolean).sort();
   return {room,flags:selected,state:"f:"+selected.join(",")+"|m:"};
 }
 function buildPrompt(s){
@@ -53,6 +53,12 @@ function buildPrompt(s){
         }
         if (room === "chapel" && st.flags.has("crypt_unlocked")) {
           prompt += " In the abandoned private chapel beside the stained altar, an open wooden trapdoor in the stone floor clearly reveals descending stone steps into a dark crypt. The raised trapdoor lid, altar, and ancient chapel interior are all visible. ";
+        }
+
+        // The librarian stays visible both before and after opening the passage.
+        if (room === "library" && st.flags.has("librarian_seen")) {
+          prompt += " A thin elderly Victorian librarian is clearly visible seated behind a worn wooden writing desk, slightly right of center, head and torso fully visible. Round antique spectacles, sunken pale face, moth-eaten dark velvet coat, ink-stained fingers turning a page of a large ledger. Towering dusty wooden bookshelves and the separate lectern remain visible. His quiet gaze is uncanny but nonthreatening. Interior of a grand Victorian library, readable furniture, restrained haze. ";
+          if(st.flags.has("seal_placed"))prompt += " The open secret stone passage behind the lectern is clearly visible on the left, not hidden by the librarian or desk. ";
         }
 
         // Global candle lighting modifier
@@ -240,7 +246,7 @@ export default {
     try{
       if(request.method==="OPTIONS")return send(new Response(null,{status:204}));
       if(request.method!=="GET")return send(json({error:"Method not allowed"},405));
-      if(url.pathname==="/health")return send(json({ok:true,build:VERSION,model:MODEL,steps:STEPS,aiBound:!!env.AI,storageBound:!!env.GOTHIC_ART,generationEnabled:env.ENABLE_LIVE_IMAGES==="true",dailyLimit:DAILY_LIMIT,sceneVariants:21,nurseryArtRevision:2}));
+      if(url.pathname==="/health")return send(json({ok:true,build:VERSION,model:MODEL,steps:STEPS,aiBound:!!env.AI,storageBound:!!env.GOTHIC_ART,generationEnabled:env.ENABLE_LIVE_IMAGES==="true",dailyLimit:DAILY_LIMIT,sceneVariants:23,nurseryArtRevision:2,librarianEncounter:true}));
       if(url.pathname==="/")return send(json({service:"Gothic persistent art",model:MODEL}));
       const state=url.searchParams.get("state")||"";
       if(url.pathname==="/image"||url.pathname.startsWith("/api/image/")){

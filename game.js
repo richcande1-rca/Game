@@ -12,7 +12,7 @@ const SAVE_KEY    = "gothicChronicle.save.v1";
 const OVERLAY_KEY = "gothicChronicle.overlay.v1";
 
 // ====== CONFIG ======
-const CLIENT_BUILD = "1.0.13";
+const CLIENT_BUILD = "1.0.14";
 const AUTO_NARRATOR = true;
 const AUTO_IMAGES   = true;
 
@@ -489,6 +489,72 @@ function igniteCandleVisual() {
   setTimeout(() => frame.classList.remove("candle-igniting"), 1450);
 }
 
+// The Librarian is the first recurring conversational character.
+const LIBRARIAN_CHOICES = [
+  { id: "LIBRARIAN_WHO", text: "Who are you?", answer: "He adjusts his spectacles. “The Librarian. Names are so easily misplaced here. I keep the records of those who enter… and those who do not leave.”" },
+  { id: "LIBRARIAN_RETURNED", text: "What do you mean, returned?", answer: "He traces a line in his ledger. “Nearly a century. The dates change, the faces do not. I would show you your entry, but someone has torn out the page.”" },
+  { id: "LIBRARIAN_SEAL", text: "What is this seal?", answer: "His ink-stained finger pauses. “A key need not have teeth. There is a place in this room where a seal might fit, if the house still remembers its shape.”" },
+  { id: "LIBRARIAN_SILENT", text: "Remain silent.", answer: "He smiles without warmth. “A sensible habit. The walls have a very long memory.”" }
+];
+function librarianAvailable() {
+  return STATE.roomId === "library" && hasFlag("librarian_seen");
+}
+function librarianDialogueIntents() {
+  return LIBRARIAN_CHOICES.map(c => ({id:c.id,type:"librarian"})).concat({id:"LIBRARIAN_LEAVE",type:"librarian"});
+}
+function librarianLabel(id) {
+  return LIBRARIAN_CHOICES.find(c=>c.id===id)?.text ||
+    (id==="LIBRARIAN_TALK" ? "Speak to the Librarian." : "End the conversation.");
+}
+function openLibrarianDialogue(text) {
+  OVERLAY = {
+    sceneText: text,
+    choices: librarianDialogueIntents().map(i=>({id:i.id,text:librarianLabel(i.id)})),
+    ts: Date.now(), manual: true, librarianDialogue: true
+  };
+  saveOverlay();
+}
+// Local page-turn sound; same preferences as the other encounter effects.
+async function playPageTurn() {
+  let ctx;
+  try {
+    if(localStorage.getItem("gothicChronicle.bgm.v1")==="0")return;
+    const raw=Number(document.getElementById("bgmVol")?.value ?? 45);
+    const volume=Math.max(0,Math.min(100,Number.isFinite(raw)?raw:45))/100;
+    const Audio=window.AudioContext||window.webkitAudioContext;
+    if(!Audio||!volume)return;
+    ctx=new Audio();
+    const rate=ctx.sampleRate;
+    const buffer=ctx.createBuffer(1,Math.ceil(rate*.85),rate);
+    const data=buffer.getChannelData(0);
+    let seed=419,low=0,soft=0;
+    for(let i=0;i<data.length;i++){
+      const t=i/rate;
+      seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+      const n=seed/2147483648-1;
+      low+=.18*(n-low);soft+=.035*(n-soft);
+      const lift=Math.exp(-Math.pow((t-.17)/.08,2));
+      const sweep=Math.exp(-Math.pow((t-.40)/.15,2));
+      const settle=Math.exp(-Math.pow((t-.64)/.045,2));
+      data[i]=.28*(low-soft)*(lift+.8*sweep)+.16*(n-low)*(.65*lift+.27*sweep+.65*settle);
+    }
+    const source=ctx.createBufferSource(),gain=ctx.createGain();
+    source.buffer=buffer;gain.gain.value=volume*.7;
+    source.connect(gain);gain.connect(ctx.destination);
+    source.onended=()=>{ctx.close().catch(()=>{});};
+    await ctx.resume();source.start();
+  }catch{if(ctx){try{await ctx.close();}catch{}}}
+}
+function revealLibrarian() {
+  if(STATE.roomId!=="library" || hasFlag("librarian_seen") || !(hasItem("silver_seal") || hasFlag("seal_placed")))return false;
+  setFlag("librarian_seen",true);
+  addChron(`Turn ${STATE.turn}: The Librarian appeared and claimed you had returned after nearly a century.`);
+  emitImageTrigger("The Librarian","An impossibly thin elderly librarian in a moth-eaten velvet coat sits behind an ancient writing desk among towering bookshelves, spectacles gleaming, fingers stained with ink.");
+  openLibrarianDialogue("A page turns behind you.\n\nAn impossibly thin old man sits behind a writing desk. His spectacles catch the light. His fingers are stained black with ink.\n\nWithout looking up, he says, “Ah. You've returned. We haven't seen you in nearly a hundred years.”");
+  void playPageTurn();
+  return true;
+}
+
 function playCutscene(sceneText, continueLabel = "Continue…") {
 OVERLAY = {
 sceneText: sceneText,
@@ -583,6 +649,7 @@ drawer.open = false;
 INTENTS
 ---------------------------- */
 function getLegalIntents() {
+if (OVERLAY?.librarianDialogue && librarianAvailable()) return librarianDialogueIntents();
 if (OVERLAY?.manual && OVERLAY.choices?.some(c => c?.id === "CUTSCENE_CONTINUE")) {
   return [{ id: "CUTSCENE_CONTINUE", type: "continue" }];
 }
@@ -635,6 +702,9 @@ if (hasItem("matchbook") && hasCandleVisibleOrHeld && !hasFlag("candle_lit")) {
 intents.push({ id: "LIGHT_candle", type: "use", action: "light_candle" });
 }
 
+// Recurring conversation, independent of the existing seal puzzle.
+if (librarianAvailable()) intents.push({ id: "LIBRARIAN_TALK", type: "librarian" });
+
 // Library puzzle
 if (STATE.roomId === "library" && hasItem("silver_seal") && !hasFlag("seal_placed")) {
 intents.push({ id: "PLACE_seal", type: "use", action: "place_seal" });
@@ -666,6 +736,8 @@ if (STATE.roomId === "foyer" && hasFlag("candle_lit")) {
 text += " The candlelight makes the portraits look less alive—and somehow more judgmental.";
 }
 
+if (librarianAvailable()) text += " The Librarian watches from behind his ledger, waiting for your next question.";
+
 if (STATE.roomId === "library" && !hasFlag("seal_placed") && hasItem("silver_seal")) {
 text += " The lectern’s surface looks strangely clean—like it expects something to be set upon it.";
 }
@@ -684,6 +756,7 @@ return text;
 CHOICE LABELS (PURE — NO SIDE EFFECTS)
 ---------------------------- */
 function prettyChoiceBase(intent) {
+if (intent.type === "librarian") return librarianLabel(intent.id);
 if (intent.type === "move") {
 const toName = WORLD.rooms[intent.to]?.name || intent.to;
 return `Go ${intent.dir.toUpperCase()} → ${toName}`;
@@ -775,6 +848,7 @@ return { sceneText, choices: choiceRewrites, ts: Date.now(), manual: false };
 }
 
 function gothicChoiceText(intent) {
+if (intent.type === "librarian") return librarianLabel(intent.id);
 if (intent.type === "move") {
 const toName = WORLD.rooms[intent.to]?.name || intent.to;
 const dir = intent.dir.toLowerCase();
@@ -1003,6 +1077,7 @@ if (roomId === "kitchen" && hasFlag("butcher_seen")) flags.push("butcher_seen");
 if (roomId === "gate" && hasFlag("gate_unlocked")) flags.push("gate_unlocked");
 if (roomId === "servicedoor" && hasFlag("service_unlocked")) flags.push("service_unlocked");
 if (roomId === "library" && hasFlag("seal_placed")) flags.push("seal_placed");
+if (roomId === "library" && hasFlag("librarian_seen")) flags.push("librarian_seen");
 if (roomId === "chapel" && hasFlag("crypt_unlocked")) flags.push("crypt_unlocked");
 
 // Stable scene identity for the persistent Schnell artwork service.
@@ -1104,6 +1179,23 @@ function applyIntent(intent) {
 const legal = getLegalIntents().find(candidate => candidate.id === intent?.id);
 if (!legal) return;
 intent = legal;
+if (intent.type === "librarian") {
+  if (!librarianAvailable()) return;
+  clearOverlay();
+  if (intent.id === "LIBRARIAN_TALK") {
+    openLibrarianDialogue("The Librarian lowers his ledger. “Another question? Time is all we have.”");
+  } else if (intent.id !== "LIBRARIAN_LEAVE") {
+    const choice = LIBRARIAN_CHOICES.find(c=>c.id===intent.id);
+    if (choice) {
+      addChron(`Turn ${STATE.turn}: ${choice.text} ${choice.answer}`);
+      if (intent.id === "LIBRARIAN_SILENT") playCutscene(choice.answer,"Return to the library.");
+      else openLibrarianDialogue(choice.answer);
+    }
+  }
+  saveState();
+  render();
+  return;
+}
 if (intent.type === "examine") {
   const it = WORLD.items[intent.itemId];
   if (!showItemIllustration(intent.itemId)) {
@@ -1147,6 +1239,8 @@ addChron(`Turn ${STATE.turn}: Moved ${intent.dir.toUpperCase()} to ${WORLD.rooms
 
 // Arrival visit + arrival milestone image trigger
 handleFirstVisitForCurrentRoom();
+// Existing saves which already acquired the seal can meet him on arrival.
+revealLibrarian();
 
 saveState();
 render();
@@ -1189,6 +1283,9 @@ playCutscene(
 "Steady your breath…"
 );
 }
+
+// The Silver Seal awakens the Librarian, and opens the first dialogue.
+if (itemId === "silver_seal") revealLibrarian();
 
 // ✅ Kitchen butcher appears AFTER taking the matchbook
 if (STATE.roomId === "kitchen" && itemId === "matchbook" && !hasFlag("butcher_seen")) {
@@ -1600,6 +1697,8 @@ OVERLAY = null;
 } else {
 STATE = loadState();
 OVERLAY = loadOverlay();
+// Also handle a pre-update save resumed inside the library.
+revealLibrarian();
 }
 
 saveState();

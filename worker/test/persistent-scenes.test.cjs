@@ -61,15 +61,15 @@ function harness(){
   return {get,sceneRequest,env,edge,art,attempts,storage,module,get calls(){return calls;},
     fail(){fail=true;},hold(p){hold=p;},restart(){instance=new module.GothicArt({storage},env);}};
 }
-test("canonical identities: 15 rooms, 2 encounters, 4 physical transitions; no candle or incidental flags",async()=>{
+test("canonical identities: 15 rooms, 3 encounters, 4 physical transitions and combined library state; no candle or incidental flags",async()=>{
   const h=harness(),ids=new Set();
   for(const room of h.module.ROOMS){
-    for(const state of ["","f:candle_lit","f:courtyard_ghost_seen","f:butcher_seen","f:gate_unlocked","f:service_unlocked","f:seal_placed","f:crypt_unlocked","f:unrelated|m:note","f:gate_unlocked,service_unlocked,seal_placed,crypt_unlocked,courtyard_ghost_seen,butcher_seen,candle_lit"]){
+    for(const state of ["","f:candle_lit","f:courtyard_ghost_seen","f:butcher_seen","f:gate_unlocked","f:service_unlocked","f:seal_placed","f:librarian_seen","f:seal_placed,librarian_seen","f:crypt_unlocked","f:unrelated|m:note","f:gate_unlocked,service_unlocked,seal_placed,crypt_unlocked,courtyard_ghost_seen,butcher_seen,candle_lit"]){
       const res=await h.get("/image?room="+room+"&state="+encodeURIComponent(state)+"&v=999&seed=random");
       assert.equal(res.status,302);ids.add(res.headers.get("location"));
     }
   }
-  assert.equal(ids.size,21);
+  assert.equal(ids.size,23);
   assert.equal((await h.get("/image?room=unknown")).status,400);
   assert.equal(h.calls,0);
   for(const room of h.module.ROOMS)for(const state of ["","f:courtyard_ghost_seen,butcher_seen,candle_lit,gate_unlocked,service_unlocked,seal_placed,crypt_unlocked"]){
@@ -200,4 +200,24 @@ test("nursery revision uses its own permanent cache identity without touching ot
   assert.match(other.headers.get("location"),/\/schnell\/schnell-art-1\/gate\?/);
   assert.equal(h.calls,1);
   assert.equal((await (await h.get("/health")).json()).nurseryArtRevision,2);
+});
+
+test("Librarian persists independently of the seal puzzle and preserves previous library artwork",async()=>{
+  const h=harness();
+  for(const [state,key] of [["","f:|m:"],["f:seal_placed","f:seal_placed|m:"],["f:librarian_seen","f:librarian_seen|m:"],["f:seal_placed,librarian_seen,candle_lit","f:librarian_seen,seal_placed|m:"]]){
+    const s=h.module.scene("library",state);
+    assert.equal(h.module.artKey(s),"schnell-art-1/library/"+key);
+    const prompt=h.module.buildPrompt(s);
+    assert.equal(prompt.includes("elderly Victorian librarian"),state.includes("librarian_seen"));
+    assert.equal(prompt.includes("slid aside"),state.includes("seal_placed"));
+    assert.ok(prompt.length<=2048);
+    assert.equal((await h.sceneRequest("library",state)).status,200);
+  }
+  assert.equal(h.calls,4);assert.equal(h.art.size,4);
+  h.edge.clear();h.restart();
+  for(const state of ["","f:seal_placed","f:librarian_seen","f:librarian_seen,seal_placed"])assert.equal((await h.sceneRequest("library",state)).headers.get("x-gothic-cache"),"STORED");
+  assert.equal(h.calls,4);
+  assert.equal(h.module.artKey(h.module.scene("gate","f:librarian_seen")),"schnell-art-1/gate/f:|m:");
+  const health=await (await h.get("/health")).json();
+  assert.equal(health.sceneVariants,23);assert.equal(health.librarianEncounter,true);
 });
