@@ -9,7 +9,7 @@ const ROOMS = new Set(["gate","wallpath","servicedoor","kitchen","courtyard","fo
 function scene(room,state="") {
   if(!ROOMS.has(room))return null;
   const flags=new Set(state.split("|").filter(p=>p.startsWith("f:")).flatMap(p=>p.slice(2).split(",")).map(s=>s.trim()));
-  const selected=[room==="courtyard"&&flags.has("courtyard_ghost_seen")&&"courtyard_ghost_seen",room==="kitchen"&&flags.has("butcher_seen")&&"butcher_seen"].filter(Boolean).sort();
+  const selected=[room==="courtyard"&&flags.has("courtyard_ghost_seen")&&"courtyard_ghost_seen",room==="kitchen"&&flags.has("butcher_seen")&&"butcher_seen",room==="gate"&&flags.has("gate_unlocked")&&"gate_unlocked",room==="servicedoor"&&flags.has("service_unlocked")&&"service_unlocked",room==="library"&&flags.has("seal_placed")&&"seal_placed",room==="chapel"&&flags.has("crypt_unlocked")&&"crypt_unlocked"].filter(Boolean).sort();
   return {room,flags:selected,state:"f:"+selected.join(",")+"|m:"};
 }
 function buildPrompt(s){
@@ -35,6 +35,20 @@ function buildPrompt(s){
             ' The central cracked stone fountain MUST be clearly visible and centered; ' +
             'wet cobblestones, ivy-covered walls, weathered statues, wrought-iron gate in distance. ' +
             'Keep consistent layout across renders.';
+        }
+
+        // Physical transitions have separate persistent identities; existing art stays unchanged.
+        if (room === "gate" && st.flags.has("gate_unlocked")) {
+          prompt += " A tall pair of ornate rusted wrought-iron gate leaves is swung visibly open to either side of the entrance. Both leaves remain visible. A clear unobstructed central stone path leads through the open gateway toward the moonlit estate, framed by old stone pillars, drifting blue-green fog and dark trees. No closed gate across the path. ";
+        }
+        if (room === "servicedoor" && st.flags.has("service_unlocked")) {
+          prompt += " The narrow weathered wooden service door is unlocked, slightly ajar, with a visible gap into the dark kitchen. The old iron latch and scratched wood remain visible; keep the surrounding ancient stone and moonlit exterior. ";
+        }
+        if (room === "library" && st.flags.has("seal_placed")) {
+          prompt += " A silver seal rests on an old lectern among towering dusty bookshelves. Behind the lectern, a section of stone wall has visibly slid aside, revealing an open narrow stone passage into shadow. The exposed passage entrance is clearly visible in the same library scene. ";
+        }
+        if (room === "chapel" && st.flags.has("crypt_unlocked")) {
+          prompt += " In the abandoned private chapel beside the stained altar, an open wooden trapdoor in the stone floor clearly reveals descending stone steps into a dark crypt. The raised trapdoor lid, altar, and ancient chapel interior are all visible. ";
         }
 
         // Global candle lighting modifier
@@ -222,7 +236,7 @@ export default {
     try{
       if(request.method==="OPTIONS")return send(new Response(null,{status:204}));
       if(request.method!=="GET")return send(json({error:"Method not allowed"},405));
-      if(url.pathname==="/health")return send(json({ok:true,build:VERSION,model:MODEL,steps:STEPS,aiBound:!!env.AI,storageBound:!!env.GOTHIC_ART,generationEnabled:env.ENABLE_LIVE_IMAGES==="true",dailyLimit:DAILY_LIMIT,sceneVariants:17}));
+      if(url.pathname==="/health")return send(json({ok:true,build:VERSION,model:MODEL,steps:STEPS,aiBound:!!env.AI,storageBound:!!env.GOTHIC_ART,generationEnabled:env.ENABLE_LIVE_IMAGES==="true",dailyLimit:DAILY_LIMIT,sceneVariants:21}));
       if(url.pathname==="/")return send(json({service:"Gothic persistent art",model:MODEL}));
       const state=url.searchParams.get("state")||"";
       if(url.pathname==="/image"||url.pathname.startsWith("/api/image/")){
