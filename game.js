@@ -12,7 +12,7 @@ const SAVE_KEY    = "gothicChronicle.save.v1";
 const OVERLAY_KEY = "gothicChronicle.overlay.v1";
 
 // ====== CONFIG ======
-const CLIENT_BUILD = "1.0.9";
+const CLIENT_BUILD = "1.0.10";
 const AUTO_NARRATOR = true;
 const AUTO_IMAGES   = true;
 
@@ -1048,6 +1048,11 @@ handleFirstVisitForCurrentRoom();
 
 saveState();
 render();
+// Replay the encounter sound once per arrival, only after its original reveal.
+if (fromId !== STATE.roomId) {
+  if (STATE.roomId === "courtyard" && hasFlag("courtyard_ghost_seen")) void playGhostScream();
+  if (STATE.roomId === "kitchen" && hasFlag("butcher_seen")) void playButcherLaugh();
+}
 return;
 }
 
