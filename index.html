@@ -231,31 +231,38 @@ transform: scale(0.985);
 transition: opacity 650ms ease, transform 650ms ease;
 will-change: opacity, transform;
 }
-/* Candlelight is local, preserving all cached scene identities. */
+/* Carried candle: fixed foreground, stable scene exposure and localized flicker. */
+.carried-candle {
+  display: none;
+  position: absolute;
+  right: 18px;
+  bottom: 16px;
+  width: clamp(58px, 15%, 96px);
+  z-index: 2;
+  pointer-events: none;
+  line-height: 0;
+  filter: drop-shadow(-2px 3px 5px rgba(0,0,0,.6));
+}
+.carried-candle svg { width: 100%; height: auto; overflow: visible; }
+.frame-wrap.candle-lit:has(#sceneImage.is-loaded:not([hidden])) .carried-candle { display: block; }
+.candle-flame {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  transform: rotate(var(--flame-lean,0deg)) scale(var(--flame-x,1),var(--flame-y,1));
+  opacity: var(--flame-light,.88);
+  transition: transform 65ms linear, opacity 65ms linear;
+}
+.candle-halo { opacity: var(--flame-glow,.78); transition: opacity 90ms linear; }
 .frame-wrap.candle-lit #sceneImage {
-  filter: contrast(1.04) sepia(.66) saturate(1.48) brightness(1.48);
-  animation: gothic-candle 4.8s ease-in-out infinite;
+  filter: contrast(1.04) sepia(.49) saturate(1.32) brightness(1.38);
 }
 .frame-wrap.candle-lit:has(#sceneImage.is-loaded:not([hidden]))::after {
   background:
-    radial-gradient(ellipse at 46% 76%, rgba(255,177,70,.46), rgba(202,115,30,.14) 38%, transparent 68%),
-    radial-gradient(ellipse at 50% 56%, transparent 28%, rgba(14,6,1,.48) 100%);
+    radial-gradient(ellipse at var(--glow-x,91%) 73%, rgba(255,187,92,.72), rgba(237,140,44,.20) 37%, transparent 69%),
+    radial-gradient(ellipse at 63% 64%, transparent 28%, rgba(14,6,1,.39) 100%);
   mix-blend-mode: soft-light;
-  opacity: .88;
-  animation: gothic-candle-shadows 5.7s ease-in-out infinite;
-}
-@keyframes gothic-candle {
-  0%,100% { filter: contrast(1.04) sepia(.66) saturate(1.48) brightness(1.48); }
-  18% { filter: contrast(1.05) sepia(.73) saturate(1.55) brightness(1.61); }
-  37% { filter: contrast(1.05) sepia(.59) saturate(1.38) brightness(1.36); }
-  61% { filter: contrast(1.03) sepia(.71) saturate(1.53) brightness(1.56); }
-  82% { filter: contrast(1.06) sepia(.62) saturate(1.42) brightness(1.41); }
-}
-@keyframes gothic-candle-shadows {
-  0%,100% { opacity: .88; transform: translate(0,0); }
-  29% { opacity: .73; transform: translate(2px,-1px); }
-  54% { opacity: .96; transform: translate(-2px,1px); }
-  79% { opacity: .79; transform: translate(1px,0); }
+  opacity: var(--flame-glow,.78);
+  transition: opacity 90ms linear;
 }
 .frame-wrap.candle-lit.candle-igniting #sceneImage {
   animation: gothic-ignite 1.4s ease-out both;
@@ -263,22 +270,23 @@ will-change: opacity, transform;
 @keyframes gothic-ignite {
   0% { filter: contrast(1.05) sepia(0) saturate(.95) brightness(1); }
   13% { filter: contrast(1.04) sepia(.18) saturate(1.05) brightness(1.10); }
-  39% { filter: contrast(1.02) sepia(.82) saturate(1.65) brightness(1.82); }
-  100% { filter: contrast(1.04) sepia(.66) saturate(1.48) brightness(1.48); }
+  39% { filter: contrast(1.02) sepia(.72) saturate(1.5) brightness(1.75); }
+  100% { filter: contrast(1.04) sepia(.49) saturate(1.32) brightness(1.38); }
 }
-.frame-wrap.candle-lit.candle-igniting:has(#sceneImage.is-loaded:not([hidden]))::after {
-  animation: gothic-ignite-glow 1.4s ease-out both;
-}
-@keyframes gothic-ignite-glow {
-  0% { opacity: 0; transform: scale(.96); }
-  39% { opacity: 1; transform: scale(1); }
-  100% { opacity: .88; transform: scale(1); }
+.frame-wrap.candle-igniting .carried-candle { animation: gc-candle-appear 1.4s ease-out both; }
+@keyframes gc-candle-appear {
+  0% { opacity: 0; transform: translateY(9px); }
+  20% { opacity: 0; }
+  65%,100% { opacity: 1; transform: translateY(0); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .frame-wrap.candle-lit #sceneImage,
   .frame-wrap.candle-lit.candle-igniting #sceneImage,
-  .frame-wrap.candle-lit:has(#sceneImage.is-loaded:not([hidden]))::after,
-  .frame-wrap.candle-lit.candle-igniting:has(#sceneImage.is-loaded:not([hidden]))::after { animation: none; }
+  .frame-wrap.candle-igniting .carried-candle { animation: none; }
+  .candle-flame { transform: none; opacity: .9; transition: none; }
+  .candle-halo { opacity: .78; transition: none; }
+  .frame-wrap.candle-lit:has(#sceneImage.is-loaded:not([hidden]))::after {
+    --glow-x: 91%; opacity: .78; transition: none;
+  }
 }
 #sceneImage[hidden], .scene-image-status[hidden] { display: none; }
 .scene-image-status { padding: 12px; text-align: center; color: #bdbdbd; font-size: 14px; }
@@ -633,7 +641,7 @@ Music: Off
 <source src="assets/bgm.mp3" type="audio/mpeg" />
 </audio>
 
-<span class="sub" id="clientBuild">Build 1.0.11</span>
+<span class="sub" id="clientBuild">Build 1.0.12</span>
 <span class="sub">
 Keys: <span class="kbd">1–9</span> choose • <span class="kbd">Enter</span> first •
 <span class="kbd">I</span> inventory • <span class="kbd">C</span> chronicle •
@@ -658,7 +666,7 @@ Keys: <span class="kbd">1–9</span> choose • <span class="kbd">Enter</span> f
   </form>
 </dialog>
 
-<script src="game.js?v=1.0.11" defer></script>
+<script src="game.js?v=1.0.12" defer></script>
 
 <!-- Scroll indicator controller (safe, tiny, does not touch your game logic) -->
 <script>
